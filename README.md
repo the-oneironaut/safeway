@@ -13,6 +13,7 @@ It is an installable web app that runs entirely on Cloudflare: static files, API
 - **Shares live trips** by link with anyone else. Contacts can turn on alerts for SOS, late arrival (10 minutes) and lost contact (10 minutes).
 - **During a trip:** next turn, quiet stretches ahead, off-route warning, nearest open help, pretend call, press-and-hold SOS.
 - **Community reports** appear once two devices agree. Moderate them at `/moderate`.
+- **Counts for the team:** `/moderate` charts trips, safe arrivals, SOS, late alerts, reports, invites and app health by day and city. Only daily totals are stored. Metrics live in `shared/stats.ts`.
 - **Tells the team:** `/moderate` can send notifications when a report goes live or five arrive within an hour, plus a 10 am summary. It also collects app feedback and crashes, with personal details stripped.
 
 ## Run it locally

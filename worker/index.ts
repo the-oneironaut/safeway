@@ -1,7 +1,9 @@
 import { Hono, type Context } from 'hono'
 import { dist } from '../shared/geo.ts'
 import { REPORT_KINDS, type LL, type Mode, type ReportKind, type TripStatus, type TripView } from '../shared/types.ts'
+import cities from '../shared/cities.json'
 import { browserName, scrub } from '../shared/scrub.ts'
+import { cityId, istDay, type Metric } from '../shared/stats.ts'
 import { b64, send, validEndpoint, type Subscription } from './push.ts'
 import { findRoutes, thin } from '../shared/routing.ts'
 import { findPlaces, reverseUrl, searchUrl } from '../shared/search.ts'
@@ -18,9 +20,10 @@ interface TripRow {
   id: string; owner_hash: string; name: string; dest: string; dest_lat: number; dest_lon: number; shape: string; mode: Mode
   status: TripStatus; started_at: number; eta_at: number; ended_at: number | null
   last_lat: number | null; last_lon: number | null; last_time: number | null; last_seen: number | null; last_acc: number | null; battery: number | null
-  trail: string; warned_overdue: number; warned_lost: number
+  trail: string; warned_overdue: number; warned_lost: number; solo: number
 }
 
+const CITY_IDS = new Set(cities.map(x => x.id))
 const MIN = 60_000, DAY = 86_400_000
 const OVERDUE_GRACE = 10 * MIN
 const LOST_AFTER = 10 * MIN
@@ -38,6 +41,15 @@ const body = async (c: C): Promise<Record<string, unknown>> => {
   try { const b: unknown = await c.req.json(); return b && typeof b === 'object' ? b as Record<string, unknown> : {} } catch { return {} }
 }
 
+/** Adds to today's totals. Counting must never slow down or break the thing being counted. */
+async function count(env: Env, where: LL | string | null, metrics: Partial<Record<Metric, number>>) {
+  const day = istDay(Date.now()), city = typeof where === 'string' ? where : where ? cityId(where) : ''
+  const rows = Object.entries(metrics).filter(([, n]) => n > 0)
+  if (!rows.length) return
+  await env.DB.batch(rows.map(([m, n]) => env.DB.prepare('INSERT INTO stats VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n').bind(day, m, city, n))).catch(e => console.error('count', (e as Error).message))
+}
+const tally = (c: C, where: LL | string | null, metrics: Partial<Record<Metric, number>>) => c.executionCtx.waitUntil(count(c.env, where, metrics))
+
 app.onError((e, c) => { console.error(e.message); return c.json({ error: 'Something went wrong. Try again.' }, 500) })
 app.use('*', async (c, next) => {
   // Mobile networks here put many people behind one address, so limits are per kind of request and
@@ -53,6 +65,12 @@ app.use('*', async (c, next) => {
   c.res.headers.set('cache-control', c.res.headers.get('cache-control') ?? 'no-store')
 })
 
+/** Sent once a day by the app itself. Carries no identity, only whether this phone has been here before. */
+app.post('/seen', async c => {
+  const b = await body(c), city = CITY_IDS.has(b.city as string) ? b.city as string : ''
+  tally(c, city, { active: 1, fresh: b.first === true ? 1 : 0 })
+  return c.json({ ok: true })
+})
 app.get('/config', c => c.json({ push: c.env.VAPID_PRIVATE ? c.env.VAPID_PUBLIC : null }))
 
 // ---- Search and routing. Proxied so providers see our server, not the traveller. ----
@@ -67,7 +85,7 @@ app.get('/reverse', async c => {
   if (!inIndia(at)) return bad(c, 'That point is outside India.')
   return places(c, reverseUrl(c.env.PHOTON_URL, at))
 })
-const places = (c: C, url: string) => findPlaces(url, 3, UA).then(r => c.json(r)).catch(e => { console.warn((e as Error).message); return bad(c, 'Place search is unavailable right now.', 502) })
+const places = (c: C, url: string) => findPlaces(url, 3, UA).then(r => c.json(r)).catch(e => { console.warn((e as Error).message); tally(c, null, { search_failed: 1 }); return bad(c, 'Place search is unavailable right now.', 502) })
 app.post('/routes', async c => {
   const { from, to, mode, via } = await body(c)
   if (!inIndia(from) || !inIndia(to) || (via != null && !inIndia(via))) return bad(c, 'Choose a start and a destination.')
@@ -75,7 +93,10 @@ app.post('/routes', async c => {
   const d = dist(from, to)
   if (d < 50) return bad(c, 'Those two places are almost the same spot.')
   if (d > (mode === 'walk' ? 15_000 : 80_000)) return bad(c, mode === 'walk' ? 'That is too far to walk. Try a cab or two-wheeler.' : 'Choose places within the same city.')
+  // Detours are part of the same search, so only the first request counts
+  if (!via) tally(c, from, { search: 1 })
   try { return c.json(await findRoutes(c.env.VALHALLA_URL, from, to, mode, (via as LL) ?? undefined, UA)) } catch (e) {
+    tally(c, from, { route_failed: 1 })
     console.error((e as Error).message)
     return bad(c, 'Routes are unavailable right now. Try again in a minute.', 502)
   }
@@ -96,7 +117,8 @@ app.post('/trips', async c => {
   const owner = await ownerHash(c)
   const told = await include(c.env, id, name, owner, b.links)
   if (told.length) c.executionCtx.waitUntil(notify(c.env, { id, name, dest, eta_at: b.etaAt }, b.sos === true ? 'sos' : 'started'))
-  if (b.sos === true) await c.env.DB.prepare("UPDATE trips SET status='sos' WHERE id=?").bind(id).run()
+  if (b.sos === true) await c.env.DB.prepare("UPDATE trips SET status='sos', solo=1 WHERE id=?").bind(id).run()
+  tally(c, shape[0], b.sos === true ? { sos: 1, sos_solo: 1 } : { start: 1, [`start_${mode}`]: 1, told: told.length ? 1 : 0 })
   return c.json({ id, secret, told })
 })
 
@@ -149,21 +171,29 @@ app.post('/trips/:id/sos', async c => {
   // An SOS goes to every connected contact, including any left out of this trip
   if (typeof b.key === 'string' && b.key.length >= 32) await include(c.env, t.id, t.name, await sha(b.key), b.links).catch(e => console.error((e as Error).message))
   const watchers = await c.env.DB.prepare('SELECT COUNT(*) n FROM watchers WHERE trip_id=?').bind(t.id).first<{ n: number }>()
-  if (t.status !== 'sos') c.executionCtx.waitUntil(notify(c.env, t, 'sos'))
+  if (t.status !== 'sos') {
+    c.executionCtx.waitUntil(notify(c.env, t, 'sos'))
+    tally(c, [t.dest_lat, t.dest_lon], { sos: 1 })
+  }
   return c.json({ watchers: watchers?.n ?? 0 })
 })
 app.post('/trips/:id/clear', async c => {
   const t = await owned(c)
   if (!t || t.ended_at) return bad(c, 'Trip not found.', 404)
   await c.env.DB.prepare("UPDATE trips SET status='active' WHERE id=?").bind(t.id).run()
-  if (t.status === 'sos') c.executionCtx.waitUntil(notify(c.env, t, 'clear'))
+  if (t.status === 'sos') {
+    c.executionCtx.waitUntil(notify(c.env, t, 'clear'))
+    tally(c, [t.dest_lat, t.dest_lon], { clear: 1 })
+  }
   return c.json({ ok: true })
 })
 app.post('/trips/:id/end', async c => {
   const t = await owned(c), { arrived } = await body(c)
   if (!t) return bad(c, 'Trip not found.', 404)
   if (t.ended_at) return c.json({ ok: true })
-  await c.env.DB.prepare('UPDATE trips SET status=?, ended_at=? WHERE id=?').bind(arrived ? 'arrived' : 'ended', Date.now(), t.id).run()
+  const r = await c.env.DB.prepare('UPDATE trips SET status=?, ended_at=? WHERE id=? AND ended_at IS NULL').bind(arrived ? 'arrived' : 'ended', Date.now(), t.id).run()
+  if (!r.meta.changes) return c.json({ ok: true })
+  tally(c, [t.dest_lat, t.dest_lon], t.solo ? { sos_safe: arrived ? 1 : 0 } : arrived ? { arrived: 1 } : { ended: 1 })
   c.executionCtx.waitUntil(notify(c.env, t, arrived ? 'arrived' : 'ended'))
   return c.json({ ok: true })
 })
@@ -224,6 +254,7 @@ app.post('/links', async c => {
   if ((n?.n ?? 0) >= MAX_LINKS) return bad(c, `You can connect up to ${MAX_LINKS} people.`)
   const id = token()
   await c.env.DB.prepare('INSERT INTO links (id, owner_hash, owner_name, created_at) VALUES (?,?,?,?)').bind(id, owner, name, Date.now()).run()
+  tally(c, null, { invite: 1 })
   return c.json({ id })
 })
 app.post('/links/:id/:act{remove|test}', async c => {
@@ -232,6 +263,7 @@ app.post('/links/:id/:act{remove|test}', async c => {
   if (c.req.param('act') === 'remove') {
     await unlink(c.env, l)
     await c.env.DB.prepare('DELETE FROM links WHERE id=?').bind(l.id).run()
+    tally(c, null, { leave: l.endpoint ? 1 : 0 })
     return c.json({ ok: true })
   }
   const vapid = vapidOf(c.env)
@@ -254,13 +286,15 @@ app.post('/connect/:id/:act{on|off}', async c => {
   if (!l) return bad(c, 'This invite is no longer active.', 404)
   const endpoint = text(b.endpoint, 1000), p256dh = text(b.p256dh, 200), auth = text(b.auth, 100)
   if (c.req.param('act') === 'off') {
-    if (l.endpoint && l.endpoint === endpoint) await unlink(c.env, l)
+    if (l.endpoint && l.endpoint === endpoint) { await unlink(c.env, l); tally(c, null, { leave: 1 }) }
     return c.json({ ok: true })
   }
   if (!validEndpoint(endpoint) || !p256dh || !auth) return bad(c, 'This browser could not turn on alerts.')
   // The condition makes "first phone wins" hold even if two arrive together
   const r = await c.env.DB.prepare('UPDATE links SET endpoint=?1, p256dh=?2, auth=?3 WHERE id=?4 AND (endpoint IS NULL OR endpoint=?1)').bind(endpoint, p256dh, auth, l.id).run()
   if (!r.meta.changes) return bad(c, `This invite is already in use on another phone. Ask ${l.owner_name} for a new one.`, 409)
+  // Turning alerts on again from the same phone is not a new connection
+  if (!l.endpoint) tally(c, null, { accept: 1 })
   return c.json({ ok: true })
 })
 app.get('/connect/:id/manifest', c => tripManifest(c, 'c'))
@@ -285,11 +319,14 @@ async function notify(env: Env, t: Pick<TripRow, 'id' | 'name' | 'dest' | 'eta_a
   const vapid = vapidOf(env)
   if (!vapid) return
   const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM watchers WHERE trip_id=?').bind(t.id).all<Subscription>()
-  await Promise.all(results.map(async s => {
+  const sent = await Promise.all(results.map(async s => {
     const r = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(() => 'failed')
     // Clearing the connection too means the traveller sees it needs setting up again
     if (r === 'gone') await env.DB.batch([env.DB.prepare('DELETE FROM watchers WHERE endpoint=?').bind(s.endpoint), env.DB.prepare('UPDATE links SET endpoint=NULL, p256dh=NULL, auth=NULL WHERE endpoint=?').bind(s.endpoint)])
+    return r === 'sent'
   }))
+  const good = sent.filter(Boolean).length
+  await count(env, null, { push_sent: good, push_failed: sent.length - good })
 }
 
 // ---- Community reports: fixed categories only, so there is no text to abuse or to identify anyone by ----
@@ -312,14 +349,17 @@ app.post('/reports', async c => {
   let r = await c.env.DB.prepare("SELECT id, status FROM reports WHERE kind=? AND ABS(lat-?)<0.0011 AND ABS(lon-?)<0.0011 AND updated_day>? ORDER BY ABS(lat-?)+ABS(lon-?) LIMIT 1")
     .bind(b.kind, lat, lon, today() - REPORT_DAYS, lat, lon).first<{ id: number; status: string }>()
   r ??= await c.env.DB.prepare('INSERT INTO reports (kind, lat, lon, created_day, updated_day) VALUES (?,?,?,?,?) RETURNING id, status').bind(b.kind, lat, lon, today(), today()).first<{ id: number; status: string }>()
-  await c.env.DB.batch([
+  const [vote] = await c.env.DB.batch([
     c.env.DB.prepare('INSERT OR IGNORE INTO report_votes VALUES (?,?)').bind(r!.id, hash),
     c.env.DB.prepare('UPDATE reports SET updated_day=? WHERE id=?').bind(today(), r!.id),
     // Shown once two different devices agree. A moderator's removal always stands.
     c.env.DB.prepare("UPDATE reports SET status='shown' WHERE id=? AND status='pending' AND (SELECT COUNT(*) FROM report_votes WHERE report_id=?)>=2").bind(r!.id, r!.id),
   ])
   const now = await c.env.DB.prepare('SELECT status FROM reports WHERE id=?').bind(r!.id).first<{ status: string }>()
-  c.executionCtx.waitUntil(reportAlerts(c.env, r!.status === 'pending' && now?.status === 'shown' ? b.kind as ReportKind : null))
+  const wentLive = r!.status === 'pending' && now?.status === 'shown'
+  // The same phone repeating itself is not another report
+  if (vote.meta.changes) tally(c, b.at, { report: 1, [`report_${b.kind as ReportKind}`]: 1, report_live: wentLive ? 1 : 0 })
+  c.executionCtx.waitUntil(reportAlerts(c.env, wentLive ? b.kind as ReportKind : null))
   return c.json({ shown: now?.status === 'shown' })
 })
 
@@ -349,8 +389,9 @@ async function digest(env: Env, now: number) {
   await env.DB.prepare("DELETE FROM meta WHERE key LIKE 'reports:%' AND key != ?").bind(`reports:${Math.floor(now / 3_600_000)}`).run()
   const n = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM reports WHERE status='pending' AND created_day=?1) r, (SELECT COUNT(*) FROM feedback WHERE done=0 AND kind='message' AND created_at>?2) m, (SELECT COUNT(*) FROM feedback WHERE done=0 AND kind='crash' AND updated_at>?2) k")
     .bind(Math.floor(now / DAY) - 1, now - DAY).first<{ r: number; m: number; k: number }>()
-  const count = (x: number, one: string, many: string) => x ? `${x} ${x === 1 ? one : many}` : ''
-  const parts = n ? [count(n.r, 'unconfirmed street report', 'unconfirmed street reports'), count(n.m, 'message', 'messages'), count(n.k, 'kind of crash', 'kinds of crash')].filter(Boolean) : []
+  const y = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN metric='start' THEN n END),0) s, COALESCE(SUM(CASE WHEN metric='arrived' THEN n END),0) a, COALESCE(SUM(CASE WHEN metric='sos' THEN n END),0) x FROM stats WHERE day=?").bind(day - 1).first<{ s: number; a: number; x: number }>()
+  const some = (x: number, one: string, many: string) => x ? `${x} ${x === 1 ? one : many}` : ''
+  const parts = n && y ? [some(y.s, 'trip', 'trips'), some(y.a, 'safe arrival', 'safe arrivals'), some(y.x, 'SOS', 'SOS presses'), some(n.r, 'unconfirmed street report', 'unconfirmed street reports'), some(n.m, 'message', 'messages'), some(n.k, 'kind of crash', 'kinds of crash')].filter(Boolean) : []
   if (parts.length) await tellTeam(env, 'Yesterday on Safeway', `${parts.join(', ')}. Tap to review.`, 'digest')
 }
 
@@ -358,6 +399,7 @@ app.post('/feedback', async c => {
   const b = await body(c), crash = b.kind === 'crash', now = Date.now(), version = text(b.version, 20) || 'unknown', browser = browserName(c.req.header('user-agent') ?? '')
   const said = crash ? scrub(text(b.text, 1500)) : text(b.text, 1000)
   if (said.length < 3) return bad(c, 'Tell us a little about what went wrong.')
+  tally(c, null, crash ? { crash: 1 } : { feedback: 1 })
   // The same crash in the same version is one row with a count
   await c.env.DB.prepare('INSERT INTO feedback (kind, text, version, browser, created_at, updated_at, fingerprint) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET count=count+1, updated_at=excluded.updated_at, browser=excluded.browser')
     .bind(crash ? 'crash' : 'message', said, version, browser, now, now, crash ? await sha(`${version}:${said.split('\n').slice(0, 2).join('\n')}`) : null).run()
@@ -376,6 +418,12 @@ app.post('/admin/reports/:id', async c => {
   if (status !== 'shown' && status !== 'removed' && status !== 'pending') return bad(c, 'Bad status.')
   await c.env.DB.prepare('UPDATE reports SET status=? WHERE id=?').bind(status, c.req.param('id')).run()
   return c.json({ ok: true })
+})
+app.get('/admin/stats', async c => {
+  if (!await admin(c)) return bad(c, 'Wrong moderator key.', 401)
+  const today = istDay(Date.now())
+  // Twice the longest range on offer, so any range can be compared with the one before it
+  return c.json({ today, rows: (await c.env.DB.prepare('SELECT day, metric, city, n FROM stats WHERE day > ?').bind(today - 180).all()).results })
 })
 app.get('/admin/feedback', async c => {
   if (!await admin(c)) return bad(c, 'Wrong moderator key.', 401)
@@ -406,6 +454,11 @@ async function sweep(env: Env, now = Date.now()) {
   const late = await env.DB.prepare("UPDATE trips SET warned_overdue=1 WHERE ended_at IS NULL AND status='active' AND warned_overdue=0 AND eta_at<? RETURNING *").bind(now - OVERDUE_GRACE).all<TripRow>()
   const lost = await env.DB.prepare('UPDATE trips SET warned_lost=1 WHERE ended_at IS NULL AND warned_lost=0 AND last_seen<? RETURNING *').bind(now - LOST_AFTER).all<TripRow>()
   await Promise.all([...late.results.map(t => notify(env, t, 'overdue')), ...lost.results.map(t => notify(env, t, 'lost'))])
+  for (const t of late.results) await count(env, [t.dest_lat, t.dest_lon], { overdue: 1 })
+  for (const t of lost.results) await count(env, [t.dest_lat, t.dest_lon], { lost: 1 })
+  // Trips nobody closed are about to be deleted. RETURNING plus the update means each is counted once.
+  const open = await env.DB.prepare("UPDATE trips SET ended_at=?1, status='ended' WHERE ended_at IS NULL AND started_at < ?2 RETURNING *").bind(now - DAY - 1, now - 2 * DAY).all<TripRow>()
+  for (const t of open.results) await count(env, [t.dest_lat, t.dest_lon], t.solo ? { sos_open: 1 } : { abandoned: 1 })
   await digest(env, now)
   const old = 'SELECT id FROM trips WHERE ended_at < ?1 OR started_at < ?2'
   await env.DB.batch([

@@ -1,6 +1,7 @@
 import { ArrowRight, ArrowUpDown, Car, CircleHelp, Flag, Footprints, MapPin, Motorbike, Settings as Gear, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { HELP } from '../shared/score.ts'
+import { istDay } from '../shared/stats.ts'
 import type { LL, Mode, Report } from '../shared/types.ts'
 import { api } from './api.ts'
 import { centre, cityAt, cityById, compare, placesIn, type Option, type Plan } from './plan.ts'
@@ -33,6 +34,10 @@ export function App() {
 
   useEffect(() => { let on = true; api.reports(city.bbox).then(r => on && setReports(r)).catch(() => {}); return () => { on = false } }, [city])
 
+  useEffect(() => {
+    const day = istDay(Date.now()), { seen, city } = get()
+    if (seen !== day) api.seen(city, !seen).then(() => set({ seen: day })).catch(() => {})
+  }, [])
   const choose = (slot: Slot, spot: Spot) => {
     setSearch(null); setOnMap(null); setErr('')
     if (slot === 'report') return setReport({ at: spot.at })

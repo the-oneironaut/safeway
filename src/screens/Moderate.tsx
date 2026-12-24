@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react'
 import { api, ApiError, type AdminReport, type Feedback } from '../api.ts'
 import { currentSub, pushSupported, subscribe } from '../push.ts'
 import { ago, KIND, mapsLink } from '../util.ts'
+import { Numbers } from './Numbers.tsx'
 import { Segmented } from '../ui/bits.tsx'
 
 const STORE = 'moderator'
 const STATUS: Record<string, string> = { pending: 'waiting for confirmation', shown: 'on the map', removed: 'removed' }
 export function Moderate() {
-  const [key, setKey] = useState(localStorage.getItem(STORE) ?? ''), [open, setOpen] = useState(false), [err, setErr] = useState(''), [tab, setTab] = useState<'street' | 'app'>('street')
+  const [key, setKey] = useState(localStorage.getItem(STORE) ?? ''), [open, setOpen] = useState(false), [err, setErr] = useState(''), [tab, setTab] = useState<'numbers' | 'street' | 'app'>('numbers')
   const [reports, setReports] = useState<AdminReport[]>([]), [notes, setNotes] = useState<Feedback[]>([]), [alerts, setAlerts] = useState(false), [busy, setBusy] = useState(false)
   const load = async () => {
     try {
@@ -27,8 +28,8 @@ export function Moderate() {
     {pushSupported ? <button className={`btn ${alerts ? 'ghost' : 'primary'}`} disabled={busy} onClick={toggle}><BellRing />{alerts ? 'Alerts are on. Turn off' : 'Turn on alerts'}</button> : <p className="warn soft">This browser can’t receive alerts. On iPhone, add this page to your home screen first.</p>}
     {!alerts && <p className="dim">Hear when a report goes live or several arrive together, and get a summary each morning.</p>}
     {err && <p className="error" role="alert">{err}</p>}
-    <Segmented label="What to review" value={tab} onChange={setTab} options={[{ id: 'street', label: `Street reports (${waiting})` }, { id: 'app', label: `App problems (${todo})` }]} />
-    {tab === 'street' ? !reports.length ? <p>No street reports yet.</p>
+    <Segmented label="What to review" value={tab} onChange={setTab} options={[{ id: 'numbers', label: 'Numbers' }, { id: 'street', label: `Streets (${waiting})` }, { id: 'app', label: `App (${todo})` }]} />
+    {tab === 'numbers' ? <Numbers k={key} /> : tab === 'street' ? !reports.length ? <p>No street reports yet.</p>
       : <ul className="rows">{reports.map(r => <li key={r.id} className="row"><span><b>{KIND[r.kind].label}</b><small>{r.count} {r.count === 1 ? 'device' : 'devices'}, {STATUS[r.status]}. <a href={mapsLink([r.lat, r.lon])} target="_blank" rel="noreferrer">See on map</a></small></span>{r.status !== 'shown' && <button className="btn ghost small" disabled={busy} onClick={() => act(() => api.moderate(key, r.id, 'shown'))}>Show</button>}{r.status !== 'removed' && <button className="btn ghost small" disabled={busy} onClick={() => act(() => api.moderate(key, r.id, 'removed'))}>Remove</button>}</li>)}</ul>
       : !notes.length ? <p>No messages or crashes yet.</p>
       : <ul className="rows">{notes.map(n => <li key={n.id} className={`row${n.done ? ' off' : ''}`}><span><b>{n.kind === 'crash' ? `Crash, ${n.count} ${n.count === 1 ? 'time' : 'times'}` : 'Message'}</b>{n.kind === 'crash' ? <pre>{n.text}</pre> : <p>{n.text}</p>}<small>{ago(n.updated_at)}, {n.browser}, version {n.version}</small></span><button className="btn ghost small" disabled={busy} onClick={() => act(() => api.resolve(key, n.id, !n.done))}>{n.done ? 'Reopen' : 'Done'}</button></li>)}</ul>}

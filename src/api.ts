@@ -1,4 +1,5 @@
 import type { LL, Mode, Report, ReportKind, Route, TripView } from '../shared/types.ts'
+import type { StatRow } from '../shared/stats.ts'
 import { findRoutes } from '../shared/routing.ts'
 import { findPlaces, reverseUrl, searchUrl } from '../shared/search.ts'
 import type { Spot } from './store.ts'
@@ -50,5 +51,7 @@ export const api = {
   adminFeedback: (key: string) => call<Feedback[]>('/admin/feedback', undefined, key),
   resolve: (key: string, id: number, done: boolean) => call(`/admin/feedback/${id}`, { done }, key),
   adminAlerts: (key: string, act: 'on' | 'off' | 'check', sub: object) => call<{ on: boolean }>(`/admin/alerts/${act}`, sub, key),
+  stats: (key: string) => call<{ today: number; rows: StatRow[] }>('/admin/stats', undefined, key),
+  seen: (city: string, first: boolean) => call('/seen', { city, first }),
   moderate: (key: string, id: number, status: string) => call(`/admin/reports/${id}`, { status }, key),
 }

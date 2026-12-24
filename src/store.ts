@@ -18,13 +18,13 @@ export interface ActiveTrip {
 }
 interface State {
   name: string; contacts: Contact[]; home: Spot | null; work: Spot | null; recent: Spot[]
-  city: string; mode: Mode; extra: number; caller: string; device: string; key: string; skip: string[]; trip: ActiveTrip | null
+  city: string; mode: Mode; extra: number; caller: string; device: string; key: string; skip: string[]; seen: number; trip: ActiveTrip | null
 }
 const KEY = 'safeway'
 const random = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('')
 const initial: State = {
   name: '', contacts: [], home: null, work: null, recent: [], city: 'bengaluru', mode: 'car', extra: 10, caller: 'Maa',
-  device: random(16), key: random(24), skip: [], trip: null,
+  device: random(16), key: random(24), skip: [], seen: 0, trip: null,
 }
 let state: State = initial
 try { state = { ...initial, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* start fresh */ }

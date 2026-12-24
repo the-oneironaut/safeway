@@ -5,6 +5,9 @@ const BASE = process.env.BASE ?? 'http://localhost:8787', now = Date.now()
 const call = async (path, body, auth) => { const r = await fetch(`${BASE}/api${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'content-type': 'application/json', ...(auth && { authorization: `Bearer ${auth}` }) } }); return { s: r.status, b: await r.json() } }
 const sql = q => execFileSync('npx', ['wrangler', 'd1', 'execute', 'safeway', '--local', '--json', '--command', q], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 const cron = async () => assert.equal((await fetch(`${BASE}/cdn-cgi/handler/scheduled`)).status, 200)
+const mod = process.env.ADMIN_TOKEN
+const totals = async () => { const t = {}; for (const r of (await call('/admin/stats', undefined, mod)).b.rows) t[r.metric] = (t[r.metric] ?? 0) + r.n; return t }
+const before = mod ? await totals() : null
 const A = [13.06, 77.58], B = [13.05, 77.62]
 const start = async () => (await call('/trips', { name: 'T', dest: 'Home', destAt: B, shape: [A, B], mode: 'car', etaAt: Date.now() + 6e5 })).b
 const status = async t => (await call(`/watch/${t.id}`)).b.status
@@ -81,10 +84,20 @@ const boom = `TypeError: test ${now.toString(36)}`, crash = { kind: 'crash', tex
 await call('/feedback', crash); await call('/feedback', crash)
 assert.equal((await call('/admin/feedback')).s, 401); assert.equal((await call('/admin/alerts/on', one)).s, 401)
 if (process.env.ADMIN_TOKEN) {
-  const mod = process.env.ADMIN_TOKEN, f = (await call('/admin/feedback', undefined, mod)).b.find(x => x.text.startsWith(boom))
+  const f = (await call('/admin/feedback', undefined, mod)).b.find(x => x.text.startsWith(boom))
   assert.equal(f.count, 2, 'same crash is grouped'); assert.ok(!/abcdefghijkl|97161/.test(f.text), 'private details removed')
   await call(`/admin/feedback/${f.id}`, { done: true }, mod); assert.equal((await call('/admin/feedback', undefined, mod)).b.find(x => x.id === f.id).done, 1)
   assert.equal((await call('/admin/alerts/on', { ...one, endpoint: 'https://evil.example' }, mod)).s, 400)
 }
 sql(`DELETE FROM trips WHERE id IN ('${late.id}','${lost.id}','${sos.id}')`)
+// Each thing is counted exactly once
+assert.equal((await call('/admin/stats')).s, 401)
+if (mod) {
+  await call('/seen', { city: 'pune', first: true }); await call('/seen', { city: '<x>', first: false })
+  await new Promise(r => setTimeout(r, 500))
+  const after = await totals(), up = m => (after[m] ?? 0) - (before[m] ?? 0)
+  const want = { start: 7, arrived: 2, sos: 3, sos_solo: 1, overdue: 1, lost: 1, invite: 1, accept: 1, report: 3, report_dark: 3, report_live: 1, crash: 2, active: 2, fresh: 1, ended: 0, leave: 1 }
+  const got = Object.fromEntries(Object.keys(want).map(m => [m, up(m)])); console.log(JSON.stringify(got)); assert.deepEqual(got, want)
+  assert.ok((await call('/admin/stats', undefined, mod)).b.rows.every(r => r.city === '' || /^[a-z]+$/.test(r.city)), 'unknown cities are dropped')
+}
 console.log('ALL PASSED')
