@@ -4,8 +4,8 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-06-01",
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
-  // `wrangler d1 create safeway` prints the real id; the placeholder is enough for local development
-  "d1_databases": [{ "binding": "DB", "database_name": "safeway", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  // Deploying to your own account? Run `wrangler d1 create safeway` and put its id here
+  "d1_databases": [{ "binding": "DB", "database_name": "safeway", "database_id": "39b6fa8d-7ca1-4b8f-91ee-405453f4d5b9", "migrations_dir": "migrations" }],
   "triggers": { "crons": ["* * * * *"] },
   "ratelimits": [
     { "name": "LOOKUPS", "namespace_id": "4101", "simple": { "limit": 60, "period": 60 } },
