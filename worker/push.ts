@@ -50,11 +50,17 @@ export function validEndpoint(url: string) {
 
 /** 'gone' means the subscription no longer exists and should be deleted */
 export async function send(sub: Subscription, v: Vapid, data: object): Promise<'sent' | 'gone' | 'failed'> {
-  const r = await fetch(sub.endpoint, {
-    method: 'POST',
-    headers: { authorization: await vapidHeader(sub.endpoint, v), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '3600', urgency: 'high' },
-    body: await encrypt(sub, JSON.stringify(data)) as BodyInit,
-  })
-  if (!r.ok) console.warn('push rejected', r.status)
-  return r.ok ? 'sent' : r.status === 404 || r.status === 410 ? 'gone' : 'failed'
+  // An SOS may hang on this, so a dropped connection or a busy push service gets two more goes
+  for (let i = 0; ; i++) {
+    const r = await fetch(sub.endpoint, {
+      method: 'POST', signal: AbortSignal.timeout(6000),
+      headers: { authorization: await vapidHeader(sub.endpoint, v), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '3600', urgency: 'high' },
+      body: await encrypt(sub, JSON.stringify(data)) as BodyInit,
+    }).catch(e => { console.warn('push error', (e as Error).message); return null })
+    if (r?.ok) return 'sent'
+    if (r) console.warn('push rejected', r.status)
+    if (r?.status === 404 || r?.status === 410) return 'gone'
+    if (i === 2 || (r && r.status < 500 && r.status !== 429)) return 'failed'
+    await new Promise(ok => setTimeout(ok, 500 * (i + 1)))
+  }
 }
