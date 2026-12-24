@@ -1,0 +1,40 @@
+{
+  "name": "safeway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build && wrangler dev --test-scheduled",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test:api": "node tests/api.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "data": "node scripts/build-data.mjs",
+    "db:local": "wrangler d1 migrations apply safeway --local",
+    "db:remote": "wrangler d1 migrations apply safeway --remote",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/anek-latin": "^5.3.1",
+    "hono": "^5.0.5",
+    "lucide-react": "^1.96.0",
+    "maplibre-gl": "^6.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "http_ece": "^1.2.3",
+    "opening_hours": "^3.16.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
