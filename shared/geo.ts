@@ -6,18 +6,6 @@ export function dist(a: LL, b: LL) {
   return Math.hypot(x, y) * R
 }
 
-export function decode(s: string, precision = 6): LL[] {
-  const f = 10 ** precision, out: LL[] = []
-  let i = 0, la = 0, lo = 0
-  const next = () => {
-    let b = 0, shift = 0, v = 0
-    do { b = s.charCodeAt(i++) - 63; v |= (b & 31) << shift; shift += 5 } while (b >= 32)
-    return v & 1 ? ~(v >> 1) : v >> 1
-  }
-  while (i < s.length) { la += next(); lo += next(); out.push([la / f, lo / f]) }
-  return out
-}
-
 /** Distance in metres from the start to each vertex */
 export function measure(shape: LL[]) {
   const m = [0]
@@ -57,28 +45,11 @@ export function overlap(a: LL[], b: LL[], tol = 40) {
   return pts.filter(p => snap(p.at, b, ms).off < tol).length / pts.length
 }
 
-/** Share of a route that retraces itself, as happens when a via point sits down a dead end */
-export function doublesBack(shape: LL[]) {
-  const pts = resample(shape, 60)
-  let n = 0
-  for (let i = 0; i < pts.length; i++) for (let j = i + 4; j < pts.length; j++) if (dist(pts[i].at, pts[j].at) < 25) { n++; break }
-  return n / pts.length
-}
-
-/** Share of a route (0-1) that runs along any of the given roads */
-export function shareOn(shape: LL[], roads: LL[][]) {
-  const near = 22, cell = 0.0003, on = new Map<string, LL[]>()
-  const y = (p: LL) => Math.floor(p[0] / cell), x = (p: LL) => Math.floor(p[1] / cell)
-  const pts = resample(shape, 40), box = [Infinity, Infinity, -Infinity, -Infinity]
-  for (const { at } of pts) { box[0] = Math.min(box[0], at[0]); box[1] = Math.min(box[1], at[1]); box[2] = Math.max(box[2], at[0]); box[3] = Math.max(box[3], at[1]) }
-  const inBox = (p: LL) => p[0] > box[0] - 0.01 && p[0] < box[2] + 0.01 && p[1] > box[1] - 0.01 && p[1] < box[3] + 0.01
-  for (const r of roads) {
-    if (!r.some(inBox)) continue
-    for (const { at } of resample(r, 15)) { const k = `${y(at)}_${x(at)}`, l = on.get(k); if (l) l.push(at); else on.set(k, [at]) }
-  }
-  const hit = (p: LL) => {
-    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (on.get(`${y(p) + i}_${x(p) + j}`)?.some(q => dist(p, q) < near)) return true
-    return false
-  }
-  return pts.filter(p => hit(p.at)).length / pts.length
+/** Shape small enough to store and send to viewers */
+export function thin(shape: LL[], max = 400): LL[] {
+  const ms = measure(shape), gap = Math.max(15, ms[ms.length - 1] / max)
+  const out = [shape[0]]
+  for (const p of shape) if (dist(out[out.length - 1], p) >= gap) out.push(p)
+  out.push(shape[shape.length - 1])
+  return out.map(p => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5])
 }

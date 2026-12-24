@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { LL } from '../../shared/types.ts'
 import { api } from '../api.ts'
 import { cityAt, placesIn } from '../plan.ts'
-import { chosenLinks, get, set, toldNames, useStore } from '../store.ts'
+import { get, linksOf, set, toldNames, useStore } from '../store.ts'
 import { HELP } from '../../shared/score.ts'
 import { mapsLink, shareUrl, sms } from '../util.ts'
 import { ring, siren, unlock } from './sound.ts'
@@ -36,7 +36,7 @@ export function SosScreen({ at, onClose }: { at: LL | null; onClose: () => void 
   useEffect(() => { if (!pos) locate().then(p => setPos([p.coords.latitude, p.coords.longitude])).catch(() => {}) }, [])
   useEffect(() => {
     let live = true, timer = 0
-    const links = chosenLinks(true)
+    const links = linksOf()
     if (!trip && !links.length) return
     if (trip) set({ trip: { ...trip, sos: true } })
     setTold('sending')

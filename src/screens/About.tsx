@@ -16,12 +16,12 @@ export function About({ onClose }: { onClose: () => void }) {
     <h3>Sharing a trip</h3>
     <p>Anyone with the link can see your live location until the trip ends, so send it only to people you trust. Keep Safeway open and your screen on: phones stop web apps from reading location in the background. If your location goes quiet for 10 minutes, or you’re 10 minutes late, people who turned on alerts are told.</p>
     <h3>Your contacts</h3>
-    <p>An invite connects one phone to you. Connected people are told about the trips you share with them, and about every SOS, even outside a trip. They can’t see you at any other time. Remove someone in settings and they stop getting anything straight away.</p>
+    <p>An invite connects one phone to you. Before each trip you choose who gets it, starting with everyone. An SOS always goes to all of them, even outside a trip. They can’t see you at any other time. Remove someone in settings and they stop getting anything straight away.</p>
     <h3>Your privacy</h3>
-    <p>There’s no account. Phone numbers, saved places and searches stay on your phone. For connected contacts, our server keeps your name as you typed it and their browser’s notification address. Place names and points you search are passed to the map services through our server, without your identity. If they don’t answer our server, your phone asks them directly, and they can see its internet address. Trips are deleted a day after they end. Reports store only a type, a rounded location and the day, plus a scrambled device code that stops double counting. They’re deleted after 90 days.</p>
+    <p>There’s no account. Phone numbers, saved places and searches stay on your phone. For connected contacts, our server keeps your name as you typed it and their browser’s notification address. Searching for places and finding routes happens on your phone, so nobody else learns where you’re thinking of going. The background map comes from OpenFreeMap, which can see your internet address and the area on screen. Trips are deleted a day after they end. Reports store only a type, a rounded location and the day, plus a scrambled device code that stops double counting. They’re deleted after 90 days.</p>
     <p>We keep daily totals, such as how many trips were started or arrived safely in each city. They hold no names, ids, places or times. Once a day the app says it was opened, without saying by whom.</p>
     <p>If the app crashes, it sends us the error, app version and browser type. Links, locations and numbers are stripped out first. Crashes and messages to the team are also deleted after 90 days.</p>
     <h3>Credits</h3>
-    <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>. Tiles by OpenFreeMap, routing by Valhalla on FOSSGIS servers, search by Photon.</p>
+    <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>. Map picture by OpenFreeMap.</p>
   </Sheet>
 }

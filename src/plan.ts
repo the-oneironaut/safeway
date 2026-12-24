@@ -1,12 +1,13 @@
 import cities from '../shared/cities.json'
-import { decode, dist, doublesBack, overlap } from '../shared/geo.ts'
-import { analyse, busySpots, type Analysis, type Surroundings } from '../shared/score.ts'
+import { dist, overlap } from '../shared/geo.ts'
+import { analyse, WORTH, type Analysis, type Surroundings } from '../shared/score.ts'
+import { openness } from '../shared/hours.ts'
 import { trafficFactor } from '../shared/traffic.ts'
 import { CATEGORIES, type Hours, type LL, type Mode, type Place, type Report, type Route } from '../shared/types.ts'
 import { api } from './api.ts'
-import { CAT } from './util.ts'
+import { geo } from './geo.ts'
 
-export interface City { id: string; name: string; state: string; bbox: number[] }
+export interface City { id: string; name: string; state: string; bbox: number[]; /** How freely traffic moves here compared with Bengaluru */ pace?: number }
 // Cities marked "soon" have no finished data yet
 export const CITIES = (cities as (City & { soon?: boolean })[]).filter(c => !c.soon)
 export const cityAt = (p: LL) => CITIES.find(c => p[0] >= c.bbox[0] && p[0] <= c.bbox[2] && p[1] >= c.bbox[1] && p[1] <= c.bbox[3])
@@ -14,7 +15,7 @@ export const cityById = (id: string) => CITIES.find(c => c.id === id) ?? CITIES[
 export const centre = (c: City): LL => c.id === 'bengaluru' ? [12.9756, 77.6068] : [(c.bbox[0] + c.bbox[2]) / 2, (c.bbox[1] + c.bbox[3]) / 2]
 
 const CELL = 0.05
-interface Cell { p: [number, number, number, string, Hours?][]; c: LL[]; r: string[] }
+interface Cell { p: [number, number, number, string, Hours?][]; c: LL[] }
 const cache = new Map<string, Promise<unknown>>()
 function load<T>(path: string): Promise<T> {
   if (!cache.has(path)) {
@@ -25,7 +26,7 @@ function load<T>(path: string): Promise<T> {
   return cache.get(path) as Promise<T>
 }
 
-/** Places, cameras and main roads inside [south, west, north, east] */
+/** Places and cameras inside [south, west, north, east] */
 export async function placesIn(city: City, [s, w, n, e]: number[]): Promise<Surroundings> {
   const index = await load<{ cells: string[] }>(`/data/${city.id}/index.json`)
   const f = (x: number) => Math.floor(x / CELL + 1e-9)
@@ -34,18 +35,7 @@ export async function placesIn(city: City, [s, w, n, e]: number[]): Promise<Surr
   return {
     places: cells.flatMap(c => c.p.map(([la, lo, cat, name, hours]): Place => ({ at: [la / 1e5, lo / 1e5], cat: CATEGORIES[cat], name, hours: hours ?? 0 }))),
     cameras: cells.flatMap(c => c.c.map(([la, lo]): LL => [la / 1e5, lo / 1e5])),
-    roads: cells.flatMap(c => c.r.map(r => decode(r, 5))),
   }
-}
-
-/** Finds named shops, stations, hospitals and so on in the city data, with no search service involved */
-export async function searchCity(city: City, q: string): Promise<{ name: string; area: string; at: LL }[]> {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean), mid = centre(city), seen = new Set<string>()
-  const { places } = await placesIn(city, city.bbox)
-  return places.filter(p => { const n = p.name.toLowerCase(); return n && words.every(w => n.includes(w)) })
-    .map(p => ({ p, rank: (p.name.toLowerCase().startsWith(words[0]) ? 0 : 1) + (p.cat === 'transit' ? -1 : 0) + dist(p.at, mid) / 100_000 }))
-    .sort((a, b) => a.rank - b.rank).filter(({ p }) => !seen.has(p.name) && seen.add(p.name)).slice(0, 7)
-    .map(({ p }) => ({ name: p.name, area: `${CAT[p.cat].label}, ${city.name}`, at: p.at }))
 }
 
 export interface Option { id: string; route: Route; a: Analysis; fastest: boolean; best: boolean; extraMin: number }
@@ -58,22 +48,27 @@ export async function compare(from: LL, to: LL, mode: Mode, depart: number, extr
   const city = cityAt(from)
   if (!city || !cityAt(to)) throw new Error(`Safeway covers ${CITIES.length} cities so far. Choose a start and destination inside one of them.`)
   if (cityAt(to) !== city) throw new Error('Choose a start and destination in the same city.')
-  const pad = Math.max(0.015, dist(from, to) / 111_000 * 0.35)
+  const far = dist(from, to)
+  if (far < 50) throw new Error('Those two places are almost the same spot.')
+  if (mode === 'walk' && far > 15_000) throw new Error('That is too far to walk. Try a cab or two-wheeler.')
+  const pad = Math.max(0.015, far / 111_000 * 0.35)
   const box = [Math.min(from[0], to[0]) - pad, Math.min(from[1], to[1]) - pad, Math.max(from[0], to[0]) + pad, Math.max(from[1], to[1]) + pad]
   let reportsLoaded = true
-  const [area, reports, direct] = await Promise.all([
+  const [area, reports] = await Promise.all([
     placesIn(city, box),
     api.reports(box).catch((): Report[] => { reportsLoaded = false; return [] }),
-    api.routes(from, to, mode),
   ])
-  if (!direct.length) throw new Error('No route found between those places. Try a nearby landmark or another way of travelling.')
-  const detours = await Promise.all(busySpots(from, to, depart, area.places).map(v => api.routes(from, to, mode, v).catch(() => [])))
+  // Judged halfway through a typical trip. The score then checks each place at the minute you'd pass it.
+  const midway = depart + far / (mode === 'walk' ? 1.3 : 6) / 2 * 1000
+  const lively = area.places.map(p => ({ at: p.at, worth: WORTH[openness(p.cat, p.hours, midway)] })).filter(p => p.worth)
+  const routes = await geo.routes(city, from, to, mode, { places: lively, avoid: reports.map(r => r.at) })
+  api.tally('search', city.id)
+  if (!routes.length) throw new Error('No route found between those places. Try a nearby landmark or another way of travelling.')
 
-  const factor = trafficFactor(mode, depart), found: Route[] = []
-  const quick = Math.min(...direct.map(r => r.seconds))
-  for (const [i, r] of [...direct, ...detours.flat()].entries()) {
+  const factor = trafficFactor(mode, depart) / (mode === 'walk' ? 1 : city.pace ?? 1), found: Route[] = []
+  const quick = Math.min(...routes.map(r => r.seconds))
+  for (const r of routes) {
     if ((r.seconds - quick) * factor > extra * 60) continue
-    if (i >= direct.length && doublesBack(r.shape) > 0.06) continue
     if (found.some(f => overlap(r.shape, f.shape) > 0.88 && overlap(f.shape, r.shape) > 0.88)) continue
     found.push({ ...r, seconds: r.seconds * factor })
   }

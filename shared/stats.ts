@@ -16,7 +16,7 @@ export const METRICS = {
     report: 'Reports sent', report_live: 'Street reports confirmed', report_dark: 'No street lights', report_deserted: 'Deserted stretch',
     report_harassment: 'Harassment', report_followed: 'Someone followed them', report_blocked: 'Path blocked',
   },
-  'App health': { push_sent: 'Notifications sent', push_failed: 'Notifications that failed', route_failed: 'Route searches that failed', search_failed: 'Place searches our server couldn’t answer', feedback: 'Messages to the team', crash: 'Crashes' },
+  'App health': { push_sent: 'Notifications sent', push_failed: 'Notifications that failed', route_failed: 'Route searches that failed', search_failed: 'Place searches that failed', feedback: 'Messages to the team', crash: 'Crashes' },
 } as const
 type Groups = typeof METRICS
 export type Metric = { [G in keyof Groups]: keyof Groups[G] }[keyof Groups]

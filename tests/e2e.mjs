@@ -6,11 +6,12 @@ import { chromium } from 'playwright-core'
 const BASE = process.env.BASE ?? 'http://localhost:8787', OUT = process.argv[2]
 if (OUT) mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal'] })
-const errors = []
+const errors = [], outside = new Set()
 const START = { latitude: 13.0632, longitude: 77.587 }
 async function page(opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, geolocation: START, permissions: ['geolocation'], ...opts })
   const p = await ctx.newPage()
+  p.on('request', r => { const h = new URL(r.url()).host; if (h && h !== new URL(BASE).host) outside.add(h) })
   p.on('console', m => m.type() === 'error' && errors.push(m.text())); p.on('pageerror', e => errors.push(String(e)))
   return p
 }
@@ -33,18 +34,24 @@ try {
     await p.getByRole('button', { name: /^From/ }).click(); await p.getByText('Use my location').click(); await p.locator('dialog').waitFor({ state: 'detached' })
     await p.getByRole('button', { name: /^To/ }).click(); await p.getByRole('searchbox').fill('manyata tech park'); await p.locator('.row', { hasText: 'Manyata' }).first().click()
   })
-  await step('search survives outages', async () => {
-    const c = p.context(), bad = r => r.fulfill({ status: 502, json: { error: 'Place search is unavailable right now.' } })
-    await p.route('**/api/search*', bad); await p.getByRole('button', { name: /^To/ }).click()
-    await p.getByRole('searchbox').fill('koramangala'); await p.locator('.row', { hasText: 'Koramangala' }).first().waitFor()
-    await c.route('https://photon.komoot.io/**', r => r.abort()); await p.getByRole('searchbox').fill('apollo pharmacy'); await p.getByText('only places we have saved').waitFor(); assert.ok(await p.locator('.row', { hasText: /apollo/i }).count() > 0)
-    await p.unroute('**/api/search*'); await c.unroute('https://photon.komoot.io/**'); await p.getByRole('button', { name: 'Close' }).click()
+  await step('search copes with typos and a lost connection', async () => {
+    await p.getByRole('button', { name: /^To/ }).click(); const box = p.getByRole('searchbox')
+    await box.fill('kormangla'); await p.locator('.row', { hasText: /^Koramangala/ }).first().waitFor()
+    await box.fill('zzqqxv'); await p.getByText('Nothing found in Bengaluru').waitFor()
+    await p.context().setOffline(true); await box.fill('indiranagar'); await p.locator('.row', { hasText: /^Indiranagar/ }).first().waitFor(); await p.context().setOffline(false)
+    await p.getByRole('button', { name: 'Close' }).click()
   })
   await step('compare routes', async () => {
     await p.getByLabel(/^Leaving/).fill('20:30'); await p.getByRole('button', { name: 'Compare routes' }).click()
     await p.locator('.option').first().waitFor({ timeout: 40000 }); console.log('  ', await p.locator('.verdict').innerText(), '| options', await p.locator('.option').count())
     await noSideScroll(p); await shot(p, '3-results')
     await p.getByText('What’s along this route').click(); await shot(p, '4-detail'); await p.getByRole('button', { name: 'Close' }).click()
+  })
+  await step('choose who gets this trip', async () => {
+    await p.getByRole('button', { name: /^Sharing with Priya/ }).click(); const priya = p.getByRole('checkbox', { name: /Priya/ }); await p.waitForTimeout(600); assert.ok(await priya.evaluate(e => { const r = e.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight - 120 }), 'brought into view'); assert.ok(await priya.isChecked(), 'everyone is chosen at first')
+    await p.getByText('you’ll send them a link').waitFor(); await shot(p, '4b-who'); await priya.uncheck(); await p.getByText('Nobody will know about this trip').waitFor(); await p.getByText('Not sharing this trip').waitFor(); await shot(p, '4c-nobody')
+    await p.getByRole('button', { name: 'Edit trip' }).click(); await p.getByRole('button', { name: 'Compare routes' }).click(); await p.locator('.option').first().waitFor({ timeout: 40000 })
+    assert.ok(await p.getByRole('checkbox', { name: /Priya/ }).isChecked(), 'and again for the next trip')
   })
   await step('start trip and share', async () => {
     await p.getByRole('button', { name: 'Start this trip' }).click(); const a = p.getByText('WhatsApp Priya'); await a.waitFor()
@@ -78,5 +85,6 @@ try {
   await step('desktop and small phone', async () => { const d = await page({ viewport: { width: 1280, height: 800 } }); await d.goto(BASE); await noSideScroll(d); await shot(d, '13-desktop'); const s = await page({ viewport: { width: 320, height: 568 } }); await s.goto(BASE); await s.getByText('Compare routes').waitFor(); await noSideScroll(s); await shot(s, '14-small') })
   const real = errors.filter(e => !/ERR_INTERNET_DISCONNECTED|ERR_FAILED|Failed to load resource/.test(e))
   assert.deepEqual(real, [], 'console errors')
+  assert.deepEqual([...outside], ['tiles.openfreemap.org'], 'only the map picture comes from elsewhere')
   console.log('ALL PASSED')
 } catch (e) { await p.screenshot({ path: `${OUT ?? '.'}/failure.png` }).catch(() => {}); console.error('FAILED', e.message, errors); process.exitCode = 1 } finally { await browser.close() }

@@ -4,10 +4,14 @@ import { dist } from '../../shared/geo.ts'
 import { openness } from '../../shared/hours.ts'
 import type { LL } from '../../shared/types.ts'
 import { api, ApiError } from '../api.ts'
-import { chosenLinks, get, set, toldNames, useStore, type ActiveTrip } from '../store.ts'
+import { useLinks } from '../links.ts'
+import { get, linksOf, set, toldNames, useStore, type ActiveTrip, type Contact } from '../store.ts'
 import { CAT, clock, directions, metres, progress, shareUrl, whatsapp } from '../util.ts'
 import { Sheet } from '../ui/bits.tsx'
 import { SosButton } from '../ui/Emergency.tsx'
+
+/** Whether someone chosen for the trip still has to be sent the link by hand */
+export const needsLink = (share: string[] | undefined, told: string[]) => !get().contacts.length || get().contacts.some(c => (!share || share.includes(c.phone)) && !(c.link && told.includes(c.link)))
 
 export interface Fix { at: LL; time: number; accuracy: number }
 const PING_EVERY = 20_000
@@ -48,12 +52,27 @@ export function useTracking(trip: ActiveTrip | null) {
 }
 
 export function ShareSheet({ trip, onClose }: { trip: ActiveTrip; onClose: () => void }) {
-  const s = useStore(), [copied, setCopied] = useState(false), url = shareUrl(trip.id!)
+  const s = useStore(), state = useLinks(), [copied, setCopied] = useState(false), [busy, setBusy] = useState(''), [err, setErr] = useState(''), url = shareUrl(trip.id!)
   const text = `I'm on my way to ${trip.dest.name}, expected by ${clock(trip.etaAt)}. Follow my trip and turn on alerts here: ${url}`
+  const left = s.contacts.filter(c => !trip.told?.includes(c.name))
+  // People chosen before starting come first
+  left.sort((a, b) => Number(trip.share?.includes(b.phone) ?? false) - Number(trip.share?.includes(a.phone) ?? false))
+  const look = (c: Contact) => `btn ${!trip.share || trip.share.includes(c.phone) ? 'light' : 'ghost'}`
+  const tell = async (c: Contact) => {
+    setBusy(c.phone); setErr('')
+    try {
+      const { told } = await api.share(trip.id!, trip.secret!, [c.link!], get().key)
+      if (!told.length) throw new Error(`${c.name}’s alerts are off. Send them the link instead.`)
+      const t = get().trip
+      if (t) set({ trip: { ...t, told: [...new Set([...(t.told ?? []), ...toldNames(told)])] } })
+    } catch (e) { setErr((e as Error).message) }
+    setBusy('')
+  }
   return <Sheet title="Share this trip" onClose={onClose}>
     {!!trip.told?.length && <p><b>{trip.told.join(', ')}</b> {trip.told.length === 1 ? 'has' : 'have'} this trip already. You don’t need to send it to them.</p>}
     <p>They’ll see your live location until you arrive. Ask them to tap “Turn on alerts” so they hear about an SOS or a late arrival.</p>
-    <div className="stack">{s.contacts.filter(c => !trip.told?.includes(c.name)).map(c => <a key={c.phone} className="btn light" href={whatsapp(c, text)} target="_blank" rel="noreferrer">WhatsApp {c.name}</a>)}
+    <div className="stack">{left.map(c => state(c.link) === 'on' ? <button key={c.phone} className={look(c)} disabled={!!busy} onClick={() => tell(c)}>{busy === c.phone ? 'Sharing…' : `Share with ${c.name}`}</button> : <a key={c.phone} className={look(c)} href={whatsapp(c, text)} target="_blank" rel="noreferrer">WhatsApp {c.name}</a>)}
+      {err && <p className="error" role="alert">{err}</p>}
       {'share' in navigator && <button className="btn ghost" onClick={() => navigator.share({ text }).catch(() => {})}><Share2 />Share another way</button>}
       <button className="btn ghost" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => prompt('Copy this link', url))}>{copied ? 'Link copied' : 'Copy link'}</button></div>
     <p className="dim">Anyone with this link can see where you are. It stops working a day after your trip ends.</p>
@@ -71,7 +90,7 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
   const connect = async (quietly = false) => {
     if (!quietly) setErr('')
     setRetrying(true)
-    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000), links: chosenLinks() }, get().key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told), failed: false } }); if (!r.told.length) setShare(true) } catch (e) { if (!quietly) setErr((e as Error).message) }
+    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000), links: linksOf(trip.share) }, get().key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told), failed: false } }); if (needsLink(trip.share, r.told)) setShare(true) } catch (e) { if (!quietly) setErr((e as Error).message) }
     setRetrying(false)
   }
   useEffect(() => { if (!trip.failed || trip.id) return; const t = setInterval(() => void connect(true), 10_000); return () => clearInterval(t) }, [trip.failed, trip.id])

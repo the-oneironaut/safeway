@@ -12,6 +12,8 @@ export interface Route {
   shape: LL[]
   km: number
   seconds: number
+  /** Share of the distance on main roads, 0 to 1 */
+  main: number
   steps: Step[]
 }
 export const REPORT_KINDS = ['dark', 'deserted', 'harassment', 'followed', 'blocked'] as const

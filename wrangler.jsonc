@@ -8,13 +8,8 @@
   "d1_databases": [{ "binding": "DB", "database_name": "safeway", "database_id": "39b6fa8d-7ca1-4b8f-91ee-405453f4d5b9", "migrations_dir": "migrations" }],
   "triggers": { "crons": ["* * * * *"] },
   "ratelimits": [
-    { "name": "LOOKUPS", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } },
     { "name": "READS", "namespace_id": "4103", "simple": { "limit": 1000, "period": 60 } },
     { "name": "WRITES", "namespace_id": "4102", "simple": { "limit": 60, "period": 60 } }
-  ],
-  "vars": {
-    "VALHALLA_URL": "https://valhalla1.openstreetmap.de",
-    "PHOTON_URL": "https://photon.komoot.io"
-  }
+  ]
   // Secrets: VAPID_PUBLIC, VAPID_PRIVATE, VAPID_SUBJECT, ADMIN_TOKEN, HASH_SALT (see README)
 }

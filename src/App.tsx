@@ -10,8 +10,8 @@ import { FeedbackSheet } from './screens/FeedbackSheet.tsx'
 import { ReportSheet } from './screens/ReportSheet.tsx'
 import { Results } from './screens/Results.tsx'
 import { Settings } from './screens/Settings.tsx'
-import { ShareSheet, Trip, useTracking } from './screens/Trip.tsx'
-import { chosenLinks, get, remember, set, toldNames, useStore, type Spot } from './store.ts'
+import { needsLink, ShareSheet, Trip, useTracking } from './screens/Trip.tsx'
+import { get, linksOf, remember, set, toldNames, useStore, type Spot } from './store.ts'
 import { Segmented } from './ui/bits.tsx'
 import { FakeCall, SosButton, SosScreen } from './ui/Emergency.tsx'
 import { MapView } from './ui/LazyMap.tsx'
@@ -26,7 +26,7 @@ const BUFFER = 5 * 60_000
 export function App() {
   const s = useStore(), city = cityById(s.city), trip = s.trip
   const [from, setFrom] = useState<Spot | null>(null), [to, setTo] = useState<Spot | null>(null), [when, setWhen] = useState(''), [extra, setExtra] = useState(String(s.extra))
-  const [plan, setPlan] = useState<Plan | null>(null), [picked, setPicked] = useState('0'), [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const [plan, setPlan] = useState<Plan | null>(null), [picked, setPicked] = useState('0'), [out, setOut] = useState<string[]>([]), [busy, setBusy] = useState(false), [err, setErr] = useState('')
   const [search, setSearch] = useState<Slot | null>(null), [onMap, setOnMap] = useState<Slot | null>(null), [open, setOpen] = useState<'settings' | 'about' | 'share' | 'feedback' | null>(location.search === '?setup' ? 'settings' : null)
   const [report, setReport] = useState<{ at: LL | null } | null>(null), [sos, setSos] = useState(!!trip?.sos), [call, setCall] = useState<number | null>(null), [done, setDone] = useState(false), [rerouting, setRerouting] = useState(false)
   const [reports, setReports] = useState<Report[]>([])
@@ -51,6 +51,8 @@ export function App() {
   const run = async () => {
     if (!from || !to) return setErr(!from ? 'Choose where you’re starting.' : 'Choose where you’re going.')
     setBusy(true); setErr(''); setDone(false)
+    // Everyone is chosen again for each new trip, so nobody stays left out by accident
+    setOut([])
     try { const p = await compare(from.at, to.at, s.mode, when ? nextTime(when) : Date.now(), Number(extra)); setPlan(p); setPicked(p.options.find(o => o.best)!.id) } catch (e) { setErr((e as Error).message) }
     setBusy(false)
   }
@@ -64,8 +66,9 @@ export function App() {
     const help = near.places.filter(p => HELP.has(p.cat)).sort((a, b) => Number(on.has(b.at.join())) - Number(on.has(a.at.join()))).slice(0, 400)
     const body = { dest, mode: s.mode, shape: o.route.shape, steps: o.route.steps, km: o.route.km, seconds: o.route.seconds, quiet: o.a.quiet, help, startedAt: old?.startedAt ?? now, etaAt }
     if (old) { set({ trip: { ...old, ...body, etaAt: Math.max(old.etaAt, etaAt) } }); const add = Math.ceil((etaAt - old.etaAt) / 60_000); if (add > 0 && old.id) void api.extend(old.id, old.secret!, Math.min(180, add)).catch(() => {}); return }
-    set({ trip: { ...body, id: null, secret: null, sos: false } }); setPlan(null); setDone(false)
-    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt, links: chosenLinks() }, s.key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (share && !r.told.length) setOpen('share') } catch { const t = get().trip; if (t) set({ trip: { ...t, failed: true } }) }
+    const chosen = s.contacts.map(c => c.phone).filter(p => !out.includes(p))
+    set({ trip: { ...body, share: chosen, id: null, secret: null, sos: false } }); setPlan(null); setDone(false)
+    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt, links: linksOf(chosen) }, s.key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (share && needsLink(chosen, r.told)) setOpen('share') } catch { const t = get().trip; if (t) set({ trip: { ...t, failed: true } }) }
   }
   const reroute = async (at: LL) => {
     setRerouting(true)
@@ -83,7 +86,7 @@ export function App() {
     {onMap && <div className="toast" role="status">Tap the map to choose a place.<button onClick={() => setOnMap(null)}>Cancel</button></div>}
     <div className="panel"><div className="panel-in">
       {trip ? <Trip track={track} onSos={() => setSos(true)} onCall={setCall} onReport={() => setReport({ at: null })} onReroute={reroute} rerouting={rerouting} onDone={() => { setDone(true); setOpen(null); setErr('') }} />
-        : plan && from && to ? <Results plan={plan} from={from} to={to} picked={picked} onPick={setPicked} onBack={() => setPlan(null)} onStart={o => begin(o, to)} onContacts={() => setOpen('settings')} />
+        : plan && from && to ? <Results plan={plan} from={from} to={to} picked={picked} onPick={setPicked} out={out} onOut={setOut} onBack={() => setPlan(null)} onStart={o => begin(o, to)} onContacts={() => setOpen('settings')} />
         : <>
           <header className="bar"><span className="brand"><img src="/icon.svg" alt="" width="32" height="32" />Safeway</span><button className="icon" aria-label="How Safeway works" onClick={() => setOpen('about')}><CircleHelp /></button><button className="icon" aria-label="Settings" onClick={() => setOpen('settings')}><Gear /></button><SosButton onFire={() => setSos(true)} /></header>
           <h1>{done ? 'Glad you’re safe. Where next?' : 'Where are you going?'}</h1>
@@ -105,7 +108,7 @@ export function App() {
         </>}
       {trip && err && <p className="error" role="alert">{err}</p>}
     </div></div>
-    {search && <SpotPicker title={search === 'from' ? 'Where are you starting?' : 'Where are you going?'} here={search === 'from'} onClose={() => setSearch(null)} onDone={x => choose(search, x)} onMap={() => { setOnMap(search); setSearch(null) }} />}
+    {search && <SpotPicker title={search === 'from' ? 'Where are you starting?' : 'Where are you going?'} here={search === 'from'} near={search === 'to' ? from?.at : undefined} onClose={() => setSearch(null)} onDone={x => choose(search, x)} onMap={() => { setOnMap(search); setSearch(null) }} />}
     {open === 'feedback' && <FeedbackSheet onClose={() => setOpen(null)} />}
     {open === 'settings' && <Settings onFeedback={() => setOpen('feedback')} onClose={() => setOpen(null)} />}
     {open === 'about' && <About onClose={() => setOpen(null)} />}

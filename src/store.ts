@@ -11,6 +11,8 @@ export interface ActiveTrip {
   startedAt: number; etaAt: number; sos: boolean
   /** Names of connected contacts told automatically */
   told?: string[]
+  /** Phone numbers of the contacts chosen for this trip */
+  share?: string[]
   /** Sharing did not start, so nobody can see this trip yet */
   failed?: boolean
   /** Started by SOS rather than from a planned route */
@@ -18,13 +20,13 @@ export interface ActiveTrip {
 }
 interface State {
   name: string; contacts: Contact[]; home: Spot | null; work: Spot | null; recent: Spot[]
-  city: string; mode: Mode; extra: number; caller: string; device: string; key: string; skip: string[]; watching: { id: string; name: string }[]; seen: number; trip: ActiveTrip | null
+  city: string; mode: Mode; extra: number; caller: string; device: string; key: string; watching: { id: string; name: string }[]; seen: number; trip: ActiveTrip | null
 }
 const KEY = 'safeway'
 const random = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('')
 const initial: State = {
   name: '', contacts: [], home: null, work: null, recent: [], city: 'bengaluru', mode: 'car', extra: 10, caller: 'Maa',
-  device: random(16), key: random(24), skip: [], watching: [], seen: 0, trip: null,
+  device: random(16), key: random(24), watching: [], seen: 0, trip: null,
 }
 let state: State = initial
 try { state = { ...initial, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* start fresh */ }
@@ -39,8 +41,8 @@ export function set(patch: Partial<State>) {
 }
 export const get = () => state
 export const useStore = () => useSyncExternalStore(f => { subs.add(f); return () => subs.delete(f) }, get)
-/** Connected contacts to tell, leaving out anyone switched off on the route screen */
-export const chosenLinks = (everyone = false) => state.contacts.map(c => c.link).filter((l): l is string => !!l && (everyone || !state.skip.includes(l)))
+/** Invites of the given contacts, or of everyone */
+export const linksOf = (phones?: string[]) => state.contacts.filter(c => !phones || phones.includes(c.phone)).map(c => c.link).filter((l): l is string => !!l)
 export const toldNames = (ids: string[]) => state.contacts.filter(c => c.link && ids.includes(c.link)).map(c => c.name)
 /** People this phone gets alerts for. Kept so they can be found again from inside the app. */
 export const setWatching = (id: string, name: string | null) => {

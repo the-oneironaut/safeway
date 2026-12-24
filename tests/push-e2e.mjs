@@ -27,8 +27,10 @@ try {
   await p.getByLabel('Your name, as').fill('Asha'); await p.getByRole('button', { name: 'Invite' }).click()
   const link = decodeURIComponent(await p.getByText('Send on WhatsApp').getAttribute('href')).match(/https?:\/\/\S+\/c\/\S+/)[0]
   await shot(p, '20-invite')
-  await f.goto(link); await f.getByText('Asha wants you to look out').waitFor(); await shot(f, '21-accept')
-  await f.getByRole('button', { name: 'Turn on alerts' }).click(); await f.getByText('You’re looking out for Asha').waitFor({ timeout: 20000 }); await shot(f, '22-connected'); console.log('ok connected')
+  // A bad connection when the page opens must not leave the button waiting forever
+  let blips = 0; await friend.route('**/sw.js', r => blips++ ? r.continue() : r.abort())
+  await f.goto(link); await f.getByText('Asha wants you to look out').waitFor(); await shot(f, '21-accept'); await f.waitForTimeout(500); assert.equal(await f.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0, 'first install failed')
+  await f.getByRole('button', { name: 'Turn on alerts' }).click(); await f.getByText('You’re looking out for Asha').waitFor({ timeout: 20000 }); await shot(f, '22-connected'); assert.ok(blips > 1); await friend.unroute('**/sw.js'); console.log('ok connected, after a failed first install')
   await p.getByText('Alerts on', { exact: true }).waitFor({ timeout: 15000 }); await shot(p, '23-alerts-on')
   await p.getByRole('button', { name: 'Test' }).click(); await expectNote(f, 'Test from Asha')
   // The contact invites back, so each looks out for the other from a single app
@@ -48,10 +50,16 @@ try {
   // A normal trip is delivered by itself
   await p.getByRole('button', { name: /^From/ }).click(); await p.getByText('Use my location').click(); await p.locator('dialog').waitFor({ state: 'detached' })
   await p.getByRole('button', { name: /^To/ }).click(); await p.getByRole('searchbox').fill('koramangala'); await p.locator('.row', { hasText: 'Koramangala' }).first().click()
-  await p.getByRole('button', { name: 'Compare routes' }).click(); await p.locator('.who').scrollIntoViewIfNeeded({ timeout: 40000 }); await p.locator('.who').getByRole('checkbox', { name: 'Priya' }).waitFor(); await p.locator('.who').scrollIntoViewIfNeeded(); await shot(p, '26-who')
+  await p.getByRole('button', { name: 'Compare routes' }).click(); await p.locator('.who').scrollIntoViewIfNeeded({ timeout: 40000 }); await p.getByText('Told as soon as you start').waitFor(); await p.locator('.who').scrollIntoViewIfNeeded(); await shot(p, '26-who')
   await p.getByRole('button', { name: 'Start and tell Priya' }).click(); await p.getByText('Priya is getting alerts').waitFor(); await expectNote(f, 'Asha is on the way')
   await f.goto(link); await f.getByText('See their trip now').click(); await f.getByText('Alerts are on').waitFor(); console.log('ok contact opens trip')
   await p.getByRole('button', { name: 'End trip' }).click(); await p.getByText('I’ve arrived safely').click(); await expectNote(f, 'Asha arrived safely')
+  // Leaving someone out keeps the trip from them, until they are added part way
+  await p.getByRole('button', { name: /^To/ }).click(); await p.locator('.row', { hasText: 'Koramangala' }).first().click()
+  await p.getByRole('button', { name: 'Compare routes' }).click(); await p.getByRole('checkbox', { name: /Priya/ }).uncheck({ timeout: 40000 }); await p.getByRole('button', { name: 'Start this trip' }).click()
+  await p.getByRole('button', { name: 'Share trip' }).waitFor(); await p.waitForTimeout(6000); assert.ok(!(await notes(f)).includes('Asha is on the way'), 'left out'); assert.equal(await p.locator('dialog').count(), 0, 'no one to send a link to'); console.log('ok left out of a trip')
+  await p.getByRole('button', { name: 'Share trip' }).click(); await shot(p, '29-add-later'); await p.getByRole('button', { name: 'Share with Priya' }).click(); await p.getByText('has this trip already').waitFor(); await expectNote(f, 'Asha is on the way')
+  await p.getByRole('button', { name: 'Close' }).click(); await p.getByRole('button', { name: 'End trip' }).click(); await p.getByText('I’ve arrived safely').click(); await expectNote(f, 'Asha arrived safely')
   await f.goto(link); await f.getByRole('button', { name: 'Stop getting alerts' }).click(); await f.getByText('Asha wants you to look out').waitFor(); console.log('ok contact can stop')
   if (process.env.ADMIN_TOKEN) {
     const post = (path, b) => fetch(`${BASE}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })

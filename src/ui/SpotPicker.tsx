@@ -1,8 +1,8 @@
 import { Briefcase, Clock, Home, LocateFixed, Map as MapIcon, MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { LL } from '../../shared/types.ts'
-import { api } from '../api.ts'
-import { centre, cityById, searchCity } from '../plan.ts'
+import { geo } from '../geo.ts'
+import { centre, cityAt, cityById } from '../plan.ts'
 import { useStore, type Spot } from '../store.ts'
 import { Sheet } from './bits.tsx'
 
@@ -13,26 +13,24 @@ export function locate(): Promise<GeolocationPosition> {
   })
 }
 export async function nameOf(at: LL): Promise<Spot> {
-  const [hit] = await api.reverse(at).catch(() => [])
+  const city = cityAt(at), hit = city && await geo.name(city, at).catch(() => null)
   return { name: hit?.name ?? 'Pinned place', area: hit?.area, at }
 }
 
-export function SpotPicker({ title, onDone, onClose, onMap, here }: { title: string; onDone: (s: Spot) => void; onClose: () => void; onMap?: () => void; here?: boolean }) {
+export function SpotPicker({ title, onDone, onClose, onMap, here, near }: { title: string; onDone: (s: Spot) => void; onClose: () => void; onMap?: () => void; here?: boolean; near?: LL }) {
   const s = useStore(), [q, setQ] = useState(''), [hits, setHits] = useState<Spot[] | null>(null), [note, setNote] = useState(''), [busy, setBusy] = useState(false)
   const city = cityById(s.city)
   useEffect(() => {
     setNote('')
-    if (q.trim().length < 3) { setHits(null); return }
+    if (q.trim().length < 2) { setHits(null); return }
     let on = true
     const t = setTimeout(async () => {
-      try { const r = await api.search(q.trim(), centre(city), city.bbox); if (on) { setHits(r); if (!r.length) setNote(`Nothing found in ${city.name}. Try a nearby landmark or a different spelling.`) } } catch (e) {
-        const local = await searchCity(city, q.trim()).catch(() => [])
-        if (!on) return
-        setHits(local); setNote(local.length ? 'Full search isn’t responding, so these are only places we have saved.' : `${(e as Error).message} You can also choose on the map.`)
-      }
-    }, 350)
+      try { const r = await geo.search(city, q.trim(), near ?? centre(city)); if (on) { setHits(r); if (!r.length) setNote(`Nothing found in ${city.name}. Try a nearby landmark, or choose on the map.`) } } catch (e) { if (on) { setHits([]); setNote((e as Error).message) } }
+    }, 150)
     return () => { on = false; clearTimeout(t) }
-  }, [q, city])
+  }, [q, city, near])
+  // Start loading the city's index as soon as the box opens
+  useEffect(() => { void geo.search(city, 'a', centre(city)).catch(() => {}) }, [city])
   const useHere = async () => {
     setBusy(true); setNote('')
     try { const { coords } = await locate(), at: LL = [coords.latitude, coords.longitude]; onDone({ ...(await nameOf(at)), at }) } catch (e) { setNote((e as Error).message); setBusy(false) }

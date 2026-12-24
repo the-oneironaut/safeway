@@ -1,18 +1,13 @@
 import { Hono, type Context } from 'hono'
-import { dist } from '../shared/geo.ts'
+import { dist, thin } from '../shared/geo.ts'
 import { REPORT_KINDS, type LL, type Mode, type ReportKind, type TripStatus, type TripView } from '../shared/types.ts'
 import cities from '../shared/cities.json'
 import { browserName, scrub } from '../shared/scrub.ts'
 import { cityId, istDay, type Metric } from '../shared/stats.ts'
 import { b64, send, validEndpoint, type Subscription } from './push.ts'
-import { findRoutes, thin } from '../shared/routing.ts'
-import { findPlaces, reverseUrl, searchUrl } from '../shared/search.ts'
-
-const UA = { 'user-agent': 'safeway/0.1' }
 
 interface Env {
-  DB: D1Database; ASSETS: Fetcher; LOOKUPS: RateLimit; READS: RateLimit; WRITES: RateLimit
-  VALHALLA_URL: string; PHOTON_URL: string
+  DB: D1Database; ASSETS: Fetcher; READS: RateLimit; WRITES: RateLimit
   VAPID_PUBLIC?: string; VAPID_PRIVATE?: string; VAPID_SUBJECT?: string; ADMIN_TOKEN?: string; HASH_SALT?: string
 }
 type C = Context<{ Bindings: Env }>
@@ -35,7 +30,7 @@ const token = (n = 18) => b64(crypto.getRandomValues(new Uint8Array(n)))
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi
 const inIndia = (p: unknown): p is LL => Array.isArray(p) && p.length === 2 && num(p[0], 6, 37.5) && num(p[1], 68, 97.5)
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
-const bad = (c: C, error: string, status: 400 | 401 | 403 | 404 | 409 | 429 | 502 = 400) => c.json({ error }, status)
+const bad = (c: C, error: string, status: 400 | 401 | 403 | 404 | 409 | 429 = 400) => c.json({ error }, status)
 const ip = (c: C) => c.req.header('cf-connecting-ip') ?? 'local'
 const body = async (c: C): Promise<Record<string, unknown>> => {
   try { const b: unknown = await c.req.json(); return b && typeof b === 'object' ? b as Record<string, unknown> : {} } catch { return {} }
@@ -56,8 +51,8 @@ app.use('*', async (c, next) => {
   // generous. Running trips and anything that is an SOS are never limited.
   const path = c.req.path, exempt = /^\/api\/trips\/./.test(path) || (path === '/api/trips' && c.req.query('sos') === '1')
   if (!exempt) {
-    const reading = c.req.method === 'GET' || /^\/api\/connect\/[^/]+$|\/watching$/.test(path)
-    const limiter = path === '/api/routes' || path === '/api/search' ? c.env.LOOKUPS : path === '/api/trips' || reading ? c.env.READS : c.env.WRITES
+    const reading = c.req.method === 'GET' || /^\/api\/connect\/[^/]+$|\/watching$|^\/api\/tally$/.test(path)
+    const limiter = path === '/api/trips' || reading ? c.env.READS : c.env.WRITES
     const { success } = await limiter.limit({ key: `${path === '/api/trips' ? 'trip' : ''}${ip(c)}` })
     if (!success) return bad(c, 'Too many requests. Wait a minute and try again.', 429)
   }
@@ -71,36 +66,14 @@ app.post('/seen', async c => {
   tally(c, city, { active: 1, fresh: b.first === true ? 1 : 0 })
   return c.json({ ok: true })
 })
+/** Searching happens on the phone, which reports only that it happened, or that it failed */
+app.post('/tally', async c => {
+  const b = await body(c), what = b.what
+  if (what !== 'search' && what !== 'route_failed' && what !== 'search_failed') return bad(c, 'Not found.', 404)
+  tally(c, CITY_IDS.has(b.city as string) ? b.city as string : '', { [what]: 1 })
+  return c.json({ ok: true })
+})
 app.get('/config', c => c.json({ push: c.env.VAPID_PRIVATE ? c.env.VAPID_PUBLIC : null }))
-
-// ---- Search and routing. Proxied so providers see our server, not the traveller. ----
-app.get('/search', async c => {
-  const q = text(c.req.query('q'), 100), at = [Number(c.req.query('lat')), Number(c.req.query('lon'))]
-  const box = (c.req.query('bbox') ?? '').split(',').map(Number)
-  if (q.length < 2 || !inIndia(at)) return bad(c, 'Type at least two letters.')
-  return places(c, searchUrl(c.env.PHOTON_URL, q, at, box))
-})
-app.get('/reverse', async c => {
-  const at = [Number(c.req.query('lat')), Number(c.req.query('lon'))]
-  if (!inIndia(at)) return bad(c, 'That point is outside India.')
-  return places(c, reverseUrl(c.env.PHOTON_URL, at))
-})
-const places = (c: C, url: string) => findPlaces(url, 3, UA).then(r => c.json(r)).catch(e => { console.warn((e as Error).message); tally(c, null, { search_failed: 1 }); return bad(c, 'Place search is unavailable right now.', 502) })
-app.post('/routes', async c => {
-  const { from, to, mode, via } = await body(c)
-  if (!inIndia(from) || !inIndia(to) || (via != null && !inIndia(via))) return bad(c, 'Choose a start and a destination.')
-  if (mode !== 'walk' && mode !== 'two' && mode !== 'car') return bad(c, 'Choose how you are travelling.')
-  const d = dist(from, to)
-  if (d < 50) return bad(c, 'Those two places are almost the same spot.')
-  if (d > (mode === 'walk' ? 15_000 : 80_000)) return bad(c, mode === 'walk' ? 'That is too far to walk. Try a cab or two-wheeler.' : 'Choose places within the same city.')
-  // Detours are part of the same search, so only the first request counts
-  if (!via) tally(c, from, { search: 1 })
-  try { return c.json(await findRoutes(c.env.VALHALLA_URL, from, to, mode, (via as LL) ?? undefined, UA)) } catch (e) {
-    tally(c, from, { route_failed: 1 })
-    console.error((e as Error).message)
-    return bad(c, 'Routes are unavailable right now. Try again in a minute.', 502)
-  }
-})
 
 // ---- Trips ----
 const status = (t: TripRow): TripStatus => t.status !== 'active' ? t.status : t.warned_lost ? 'lost' : t.warned_overdue ? 'overdue' : 'active'
@@ -161,6 +134,17 @@ app.post('/trips/:id/extend', async c => {
   await c.env.DB.prepare('UPDATE trips SET eta_at=?, warned_overdue=0 WHERE id=?').bind(etaAt, t.id).run()
   c.executionCtx.waitUntil(notify(c.env, { ...t, eta_at: etaAt }, 'extended'))
   return c.json({ etaAt })
+})
+/** Adds contacts who were left out when the trip started */
+app.post('/trips/:id/share', async c => {
+  const t = await owned(c)
+  if (!t || t.ended_at) return bad(c, 'Trip not found.', 404)
+  const b = await body(c)
+  if (typeof b.key !== 'string' || b.key.length < 32) return bad(c, 'Not allowed.', 401)
+  const already = new Set((await c.env.DB.prepare('SELECT link_id FROM watchers WHERE trip_id=? AND link_id IS NOT NULL').bind(t.id).all<{ link_id: string }>()).results.map(r => r.link_id))
+  const told = await include(c.env, t.id, t.name, await sha(b.key), b.links), fresh = told.filter(l => !already.has(l))
+  if (fresh.length) c.executionCtx.waitUntil(notify(c.env, t, t.status === 'sos' ? 'sos' : 'started', fresh))
+  return c.json({ told })
 })
 app.post('/trips/:id/sos', async c => {
   const t = await owned(c)
@@ -315,10 +299,11 @@ function message(t: Pick<TripRow, 'name' | 'dest' | 'eta_at'>, e: Event) {
   }
   return { title: m[e][0], body: m[e][1], urgent: e === 'sos' || e === 'overdue' || e === 'lost' }
 }
-async function notify(env: Env, t: Pick<TripRow, 'id' | 'name' | 'dest' | 'eta_at'>, e: Event) {
+async function notify(env: Env, t: Pick<TripRow, 'id' | 'name' | 'dest' | 'eta_at'>, e: Event, only?: string[]) {
   const vapid = vapidOf(env)
   if (!vapid) return
-  const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM watchers WHERE trip_id=?').bind(t.id).all<Subscription>()
+  const all = await env.DB.prepare('SELECT endpoint, p256dh, auth, link_id FROM watchers WHERE trip_id=?').bind(t.id).all<Subscription & { link_id: string | null }>()
+  const results = only ? all.results.filter(w => w.link_id && only.includes(w.link_id)) : all.results
   const sent = await Promise.all(results.map(async s => {
     const r = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(e => { console.error('trip alert', (e as Error).message); return 'failed' })
     // Clearing the connection too means the traveller sees it needs setting up again

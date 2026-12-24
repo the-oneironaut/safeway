@@ -8,8 +8,10 @@ It is an installable web app that runs entirely on Cloudflare: static files, API
 
 - **Compares routes** by a night score out of 100, weighted differently for walking, two-wheelers and cabs, and explains every point.
 - **Checks opening at the minute you'd pass**, and separates "listed open" from "usually open". Most places in India have no listed hours.
-- **Looks for livelier routes** by steering through busy areas, not only ranking the routing engine's alternatives.
+- **Finds its own routes on the phone**, so there is no routing service to pay for, wait on or tell where someone is going. It weighs each street by what's open and what's been reported, not only by time.
+- **Searches places on the phone** too, allowing for typos, initials and the many spellings of Indian names.
 - **Connects contacts once.** One invite links one phone. After that, trips and SOS reach them automatically, with or without a trip running.
+- **Lets you choose who gets each trip.** Everyone is selected to begin with, anyone can be added part way, and SOS always reaches all of them.
 - **Shares live trips** by link with anyone else. Contacts can turn on alerts for SOS, late arrival (10 minutes) and lost contact (10 minutes).
 - **During a trip:** next turn, quiet stretches ahead, off-route warning, nearest open help, pretend call, press-and-hold SOS.
 - **Community reports** appear once two devices agree. Moderate them at `/moderate`.
@@ -44,11 +46,22 @@ Changing the `VAPID_*` keys later silently breaks alerts for anyone already subs
 
 ## City data
 
-`npm run data` rebuilds `public/data` from OpenStreetMap. Pass city ids to rebuild some of them, or `--missing` to resume. To add a city, add its bounding box to `shared/cities.json` and run the script. Refresh every month or two.
+Everything in `public/data` is built from one OpenStreetMap download for all of India (about 1.7 GB). Refresh it every month or two:
+
+```sh
+pip install osmium
+curl -LO https://download.geofabrik.de/asia/india-latest.osm.pbf
+python scripts/extract.py india-latest.osm.pbf cut      # about 6 minutes, 20 GB of memory
+npm run data -- cut                                      # add city ids to build only some
+```
+
+To add a city, put its bounding box in `shared/cities.json` and run both steps. `pace` there is how freely traffic moves compared with Bengaluru (1), and it changes arrival times.
+
+Each city has places in small squares, one file of main roads, side streets in small squares, and a search index. A phone loads only what a trip needs, usually under 1 MB, and keeps it. Roads and search sit in a folder named after their contents, so a phone never mixes two versions.
 
 ## Before a public launch
 
-- **Routing.** `VALHALLA_URL` points at the free FOSSGIS server, which allows about one request a second in total. Use a hosted Valhalla or your own server before inviting many people. Photon search is also a shared free service.
+- **Map picture.** Tiles come from OpenFreeMap, which is free and has no request limit, but no guarantee either. Routes, search, trips and SOS work without it.
 - **Background location.** Browsers stop location when the phone locks. A Capacitor build of this same code would remove that limit.
 - **Wording.** The score measures activity, not safety. Keep it that way in the interface and any marketing.
 
@@ -56,8 +69,8 @@ Changing the `VAPID_*` keys later silently breaks alerts for anyone already subs
 
 | Path | What's there |
 | --- | --- |
-| `shared/` | Scoring, opening hours, geometry. No browser or server dependencies |
-| `src/` | The app. `plan.ts` compares routes, `screens/` has one file per screen |
+| `shared/` | Scoring, opening hours, road files (`graph.ts`), route finding (`route.ts`), search (`find.ts`). No browser or server dependencies |
+| `src/` | The app. `geo.worker.ts` runs routing and search off the main thread, `plan.ts` compares routes, `screens/` has one file per screen |
 | `worker/` | API, trip alerts, Web Push |
 | `scripts/` | City data builder, key generator |
 

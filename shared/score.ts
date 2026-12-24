@@ -1,4 +1,4 @@
-import { dist, resample, shareOn } from './geo.ts'
+import { dist, resample } from './geo.ts'
 import { openness, type Openness } from './hours.ts'
 import type { LL, Mode, Place, Report, Route } from './types.ts'
 
@@ -21,7 +21,7 @@ const HELP_NEAR = 250
 const TRANSIT_NEAR = 400
 const QUIET_AFTER = { car: 800, two: 600, walk: 300 } // shorter lulls are not worth flagging
 const LONG_GAP = { car: 3000, two: 2200, walk: 1000 } // a gap this long scores zero
-const WORTH: Record<Openness, number> = { open: 1, usual: 0.5, closed: 0 }
+export const WORTH: Record<Openness, number> = { open: 1, usual: 0.5, closed: 0 }
 export const HELP = new Set(['pharmacy', 'hospital', 'fuel', 'emergency', 'transit', 'hotel'])
 
 export interface PassedPlace { place: Place; m: number; off: number; time: number; state: Openness }
@@ -61,9 +61,9 @@ function grid<T extends { at: LL }>(items: T[]) {
   }
 }
 
-export interface Surroundings { places: Place[]; cameras: LL[]; roads: LL[][] }
+export interface Surroundings { places: Place[]; cameras: LL[] }
 
-export function analyse(route: Route, mode: Mode, depart: number, { places, cameras, roads }: Surroundings, reports: Report[] = []): Analysis {
+export function analyse(route: Route, mode: Mode, depart: number, { places, cameras }: Surroundings, reports: Report[] = []): Analysis {
   const samples = resample(route.shape, STEP)
   const total = samples[samples.length - 1].m || 1, km = total / 1000
   const near = grid(samples)
@@ -116,7 +116,7 @@ export function analyse(route: Route, mode: Mode, depart: number, { places, came
   const raw: Record<Factor, number> = {
     open: saturate(sum(beside) / km, mode === 'walk' ? 10 : 7),
     help: saturate(sum(help) / km, mode === 'walk' ? 1.5 : 1),
-    main: WEIGHTS[mode].main ? shareOn(route.shape, roads) : 0,
+    main: route.main,
     transit: saturate(sum(help.filter(p => p.place.cat === 'transit')), 1),
     gaps: 0.6 * (1 - Math.min(1, longestQuiet / LONG_GAP[mode])) + 0.4 * (1 - quietShare),
     turns: 1 - Math.min(1, turns / km / (mode === 'walk' ? 10 : 4)),
@@ -146,29 +146,4 @@ export function analyse(route: Route, mode: Mode, depart: number, { places, came
     // Counts every mapped place, open or not: few of them means few mappers, not few shops
     thin: beside.length / km < 3,
   }
-}
-
-/**
- * Busy spots between two points that are worth steering a route through.
- * Routing engines only optimise for time, so their alternatives can all miss a lively road.
- */
-export function busySpots(from: LL, to: LL, time: number, places: Place[], max = 2): LL[] {
-  const direct = dist(from, to)
-  if (direct < 600) return []
-  const cells = new Map<string, { w: number; at: LL }>()
-  for (const p of places) {
-    const d1 = dist(from, p.at), d2 = dist(p.at, to)
-    if (d1 + d2 > direct * 1.3 || Math.min(d1, d2) < direct * 0.2) continue
-    const w = WORTH[openness(p.cat, p.hours, time)] * (HELP.has(p.cat) ? 1.5 : 1)
-    if (!w) continue
-    const k = `${Math.round(p.at[0] / 0.004)}_${Math.round(p.at[1] / 0.004)}`, c = cells.get(k)
-    // Keep a real place as the anchor, so the via point sits beside a street
-    if (c) { c.w += w } else cells.set(k, { w, at: p.at })
-  }
-  const out: LL[] = []
-  for (const c of [...cells.values()].sort((a, b) => b.w - a.w)) {
-    if (c.w < 4 || out.length >= max) break
-    if (out.every(o => dist(o, c.at) > direct * 0.25)) out.push(c.at)
-  }
-  return out
 }

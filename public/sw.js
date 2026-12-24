@@ -13,7 +13,23 @@ self.addEventListener('fetch', e => {
   }
   if (u.pathname.startsWith('/assets/')) {
     e.respondWith(caches.match(e.request).then(hit => hit ?? fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); e.waitUntil(caches.open(SHELL).then(c => c.put(e.request, copy))) } return r })))
-  } else if (u.pathname.startsWith('/data/')) {
+  } else if (u.pathname.endsWith('.bin')) {
+    // Roads and search. The folder name changes with the contents, so a saved copy is always right, and a new folder replaces the old.
+    const [, , city, stamp] = u.pathname.split('/')
+    e.respondWith(caches.open(DATA).then(async c => {
+      const hit = await c.match(e.request)
+      if (hit) return hit
+      const r = await fetch(e.request)
+      if (r.ok && !(r.headers.get('content-type') ?? '').includes('html')) {
+        const copy = r.clone()
+        e.waitUntil((async () => {
+          for (const k of await c.keys()) { const p = new URL(k.url).pathname.split('/'); if (p[2] === city && p.length > 4 && p[3] !== stamp) await c.delete(k) }
+          await c.put(e.request, copy)
+        })().catch(() => {}))
+      }
+      return r
+    }))
+  } else if (u.pathname.startsWith('/data/') && !u.search) {
     // Show saved places at once and refresh them behind the scenes
     e.respondWith(caches.open(DATA).then(async c => {
       const hit = await c.match(e.request), net = fetch(e.request).then(async r => { if (r.ok) await c.put(e.request, r.clone()); return r })

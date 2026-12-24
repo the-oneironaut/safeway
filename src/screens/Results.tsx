@@ -1,10 +1,10 @@
-import { ArrowLeft, Check, ChevronRight, Navigation, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowLeft, ChevronRight, Navigation, TriangleAlert, Users } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { FACTOR_LABELS, HELP, type Analysis } from '../../shared/score.ts'
 import { CATEGORIES } from '../../shared/types.ts'
 import type { Option, Plan } from '../plan.ts'
 import { useLinks } from '../links.ts'
-import { set, useStore, type Spot } from '../store.ts'
+import { useStore, type Spot } from '../store.ts'
 import { CAT, clock, KIND, metres, mins } from '../util.ts'
 import { lampLabel, Lamps, Ring, Sheet } from '../ui/bits.tsx'
 
@@ -22,9 +22,9 @@ function verdict(plan: Plan) {
   return `${cost} ${why.length ? why.join(' and ') : 'scores higher overall'}.${lull}`
 }
 
-export function Results({ plan, from, to, picked, onPick, onBack, onStart, onContacts }: { plan: Plan; from: Spot; to: Spot; picked: string; onPick: (id: string) => void; onBack: () => void; onStart: (o: Option) => void; onContacts: () => void }) {
-  const [detail, setDetail] = useState(false), sel = plan.options.find(o => o.id === picked)!
-  const { contacts, skip } = useStore(), state = useLinks(), ready = contacts.filter(c => state(c.link) === 'on'), telling = ready.filter(c => !skip.includes(c.link!))
+export function Results({ plan, from, to, picked, onPick, out, onOut, onBack, onStart, onContacts }: { plan: Plan; from: Spot; to: Spot; picked: string; onPick: (id: string) => void; out: string[]; onOut: (phones: string[]) => void; onBack: () => void; onStart: (o: Option) => void; onContacts: () => void }) {
+  const who = useRef<HTMLFieldSetElement>(null), [detail, setDetail] = useState(false), sel = plan.options.find(o => o.id === picked)!
+  const { contacts } = useStore(), state = useLinks(), chosen = contacts.filter(c => !out.includes(c.phone)), telling = chosen.filter(c => state(c.link) === 'on')
   return <>
     <button className="back" onClick={onBack}><ArrowLeft />Edit trip</button>
     <h1>{to.name}</h1>
@@ -39,12 +39,12 @@ export function Results({ plan, from, to, picked, onPick, onBack, onStart, onCon
     {sel.a.reports.length > 0 && <p className="warn"><TriangleAlert />{sel.a.reports.length} {sel.a.reports.length === 1 ? 'problem' : 'problems'} reported along this route: {[...new Set(sel.a.reports.map(r => KIND[r.kind].label.toLowerCase()))].join(', ')}.</p>}
     {!plan.reportsLoaded && <p className="warn"><TriangleAlert />Community reports didn’t load, so they aren’t in these scores.</p>}
     <button className="link-row" onClick={() => setDetail(true)}>What’s along this route<ChevronRight /></button>
-    <section className="who"><h3>Who’s looking out for you</h3>
-      {ready.length > 0 && <div className="chips">{ready.map(c => { const on = !skip.includes(c.link!); return <button key={c.link} role="checkbox" aria-checked={on} onClick={() => set({ skip: on ? [...skip, c.link!] : skip.filter(x => x !== c.link) })}>{on && <Check />}{c.name}</button> })}</div>}
-      <p className="dim">{!contacts.length ? 'Nobody yet.' : !ready.length ? 'None of your contacts has alerts on.' : ready.every(c => skip.includes(c.link!)) ? 'Nobody is selected, so no one will be told.' : 'They’ll get this trip as soon as you start.'}</p>
-      {ready.length < Math.max(1, contacts.length) && <button className="btn ghost" onClick={onContacts}>{contacts.length ? 'Connect a contact' : 'Add someone'}</button>}
-    </section>
-    <div className="dock"><button className="btn primary" onClick={() => onStart(sel)}><Navigation />{telling.length ? `Start and tell ${telling.length > 2 ? `${telling.length} people` : telling.map(c => c.name).join(' and ')}` : 'Start this trip'}</button></div>
+    <fieldset className="who" ref={who}><legend>Share this trip with</legend>
+      {contacts.length > 0 && <ul className="rows">{contacts.map(c => { const on = !out.includes(c.phone), st = state(c.link); return <li key={c.phone}><label className="row check"><input type="checkbox" checked={on} onChange={() => onOut(on ? [...out, c.phone] : out.filter(x => x !== c.phone))} /><span><b>{c.name}</b><small>{!on ? 'Won’t get this trip' : st === 'on' ? 'Told as soon as you start' : st === 'unknown' ? 'Checking alerts…' : 'Alerts aren’t on, so you’ll send them a link'}</small></span></label></li> })}</ul>}
+      <p className="dim">{!contacts.length ? 'You haven’t added anyone yet.' : !chosen.length ? 'Nobody will know about this trip. An SOS still goes to everyone with alerts on.' : out.length ? 'An SOS still goes to everyone with alerts on, including people you leave out.' : 'This choice is only for this trip.'}</p>
+      {(!contacts.length || contacts.every(c => ['none', 'waiting'].includes(state(c.link)))) && <button className="btn ghost" onClick={onContacts}>{contacts.length ? 'Turn on automatic alerts' : 'Add someone'}</button>}
+    </fieldset>
+    <div className="dock">{contacts.length > 0 && <button className="sharing" onClick={() => who.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}><Users /><span>{!chosen.length ? 'Not sharing this trip' : `Sharing with ${chosen.length > 2 ? `${chosen.length} people` : chosen.map(c => c.name).join(' and ')}`}</span><u>Change</u></button>}<button className="btn primary" onClick={() => onStart(sel)}><Navigation />{telling.length ? `Start and tell ${telling.length > 2 ? `${telling.length} people` : telling.map(c => c.name).join(' and ')}` : 'Start this trip'}</button></div>
     <p className="fine">The score estimates activity, not safety. Times allow for typical traffic.</p>
     {detail && <Detail only={plan.options.length === 1} o={sel} a={sel.a} onClose={() => setDetail(false)} />}
   </>
