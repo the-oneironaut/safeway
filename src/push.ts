@@ -13,8 +13,12 @@ export async function subscribe() {
   const { push } = await api.config()
   if (!push) throw new Error('Alerts aren’t available right now. Try again later.')
   const reg = await navigator.serviceWorker.ready
-  const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(push) })
+  const existing = await reg.pushManager.getSubscription()
+  const sub = existing ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(push) })
     .catch(() => { throw new Error('This browser couldn’t turn on alerts. Try Chrome, or check that notifications are allowed on this phone.') })
+  // Google can silently lose messages sent in the first second of a new subscription (12 of 27 in
+  // our test), so don't tell anyone alerts are on until that has passed
+  if (!existing) await new Promise(r => setTimeout(r, 3000))
   const j = sub.toJSON()
   return { endpoint: sub.endpoint, ...j.keys }
 }

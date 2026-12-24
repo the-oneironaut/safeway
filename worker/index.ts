@@ -320,7 +320,7 @@ async function notify(env: Env, t: Pick<TripRow, 'id' | 'name' | 'dest' | 'eta_a
   if (!vapid) return
   const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM watchers WHERE trip_id=?').bind(t.id).all<Subscription>()
   const sent = await Promise.all(results.map(async s => {
-    const r = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(() => 'failed')
+    const r = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(e => { console.error('trip alert', (e as Error).message); return 'failed' })
     // Clearing the connection too means the traveller sees it needs setting up again
     if (r === 'gone') await env.DB.batch([env.DB.prepare('DELETE FROM watchers WHERE endpoint=?').bind(s.endpoint), env.DB.prepare('UPDATE links SET endpoint=NULL, p256dh=NULL, auth=NULL WHERE endpoint=?').bind(s.endpoint)])
     return r === 'sent'
@@ -371,7 +371,9 @@ async function tellTeam(env: Env, title: string, body: string, tag: string) {
   if (!vapid) return
   const { results } = await env.DB.prepare('SELECT * FROM moderators').all<Subscription>()
   await Promise.all(results.map(async s => {
-    if (await send(s, vapid, { title, body, url: '/moderate', tag }).catch(() => 'failed') === 'gone') await env.DB.prepare('DELETE FROM moderators WHERE endpoint=?').bind(s.endpoint).run()
+    const r = await send(s, vapid, { title, body, url: '/moderate', tag }).catch(e => { console.error('team alert', (e as Error).message); return 'failed' })
+    console.log('team alert', tag, r)
+    if (r === 'gone') await env.DB.prepare('DELETE FROM moderators WHERE endpoint=?').bind(s.endpoint).run()
   }))
 }
 async function reportAlerts(env: Env, live: ReportKind | null) {
