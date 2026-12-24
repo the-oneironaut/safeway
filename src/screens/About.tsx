@@ -15,8 +15,10 @@ export function About({ onClose }: { onClose: () => void }) {
     <p>Places, cameras and roads come from OpenStreetMap volunteers. Busy streets can look empty if nobody has mapped them, and mapped cameras may not be working. Street lighting is only known from reports. Travel times allow for typical traffic, not live traffic.</p>
     <h3>Sharing a trip</h3>
     <p>Anyone with the link can see your live location until the trip ends, so send it only to people you trust. Keep Safeway open and your screen on: phones stop web apps from reading location in the background. If your location goes quiet for 10 minutes, or you’re 10 minutes late, people who turned on alerts are told.</p>
+    <h3>Your contacts</h3>
+    <p>An invite connects one phone to you. Connected people are told about the trips you share with them, and about every SOS, even outside a trip. They can’t see you at any other time. Remove someone in settings and they stop getting anything straight away.</p>
     <h3>Your privacy</h3>
-    <p>There’s no account. Contacts, saved places and searches stay on your phone. Place names and points you search are passed to the map services through our server, without your identity. Trips are deleted a day after they end. Reports store only a type, a rounded location and the day, plus a scrambled device code that stops double counting. They’re deleted after 90 days.</p>
+    <p>There’s no account. Phone numbers, saved places and searches stay on your phone. For connected contacts, our server keeps your name as you typed it and their browser’s notification address. Place names and points you search are passed to the map services through our server, without your identity. Trips are deleted a day after they end. Reports store only a type, a rounded location and the day, plus a scrambled device code that stops double counting. They’re deleted after 90 days.</p>
     <h3>Credits</h3>
     <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>. Tiles by OpenFreeMap, routing by Valhalla on FOSSGIS servers, search by Photon.</p>
   </Sheet>

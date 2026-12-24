@@ -9,7 +9,7 @@ import { ReportSheet } from './screens/ReportSheet.tsx'
 import { Results } from './screens/Results.tsx'
 import { Settings } from './screens/Settings.tsx'
 import { ShareSheet, Trip, useTracking } from './screens/Trip.tsx'
-import { get, remember, set, useStore, type Spot } from './store.ts'
+import { chosenLinks, get, remember, set, toldNames, useStore, type Spot } from './store.ts'
 import { Segmented } from './ui/bits.tsx'
 import { FakeCall, SosButton, SosScreen } from './ui/Emergency.tsx'
 import { MapView } from './ui/LazyMap.tsx'
@@ -58,7 +58,7 @@ export function App() {
     const body = { dest, mode: s.mode, shape: o.route.shape, steps: o.route.steps, km: o.route.km, seconds: o.route.seconds, quiet: o.a.quiet, help, startedAt: old?.startedAt ?? now, etaAt }
     if (old) { set({ trip: { ...old, ...body, etaAt: Math.max(old.etaAt, etaAt) } }); const add = Math.ceil((etaAt - old.etaAt) / 60_000); if (add > 0 && old.id) void api.extend(old.id, old.secret!, Math.min(180, add)).catch(() => {}); return }
     set({ trip: { ...body, id: null, secret: null, sos: false } }); setPlan(null); setDone(false)
-    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt }); set({ trip: { ...get().trip!, ...r } }); if (share) setOpen('share') } catch (e) { setErr((e as Error).message) }
+    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt, links: chosenLinks() }, s.key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (share && !r.told.length) setOpen('share') } catch (e) { setErr((e as Error).message) }
   }
   const reroute = async (at: LL) => {
     setRerouting(true)
@@ -76,7 +76,7 @@ export function App() {
     {onMap && <div className="toast" role="status">Tap the map to choose a place.<button onClick={() => setOnMap(null)}>Cancel</button></div>}
     <div className="panel"><div className="panel-in">
       {trip ? <Trip track={track} onSos={() => setSos(true)} onCall={setCall} onReport={() => setReport({ at: null })} onReroute={reroute} rerouting={rerouting} onDone={() => { setDone(true); setOpen(null); setErr('') }} />
-        : plan && from && to ? <Results plan={plan} from={from} to={to} picked={picked} onPick={setPicked} onBack={() => setPlan(null)} onStart={o => begin(o, to)} />
+        : plan && from && to ? <Results plan={plan} from={from} to={to} picked={picked} onPick={setPicked} onBack={() => setPlan(null)} onStart={o => begin(o, to)} onContacts={() => setOpen('settings')} />
         : <>
           <header className="bar"><span className="brand"><img src="/icon.svg" alt="" width="32" height="32" />Safeway</span><button className="icon" aria-label="How Safeway works" onClick={() => setOpen('about')}><CircleHelp /></button><button className="icon" aria-label="Settings" onClick={() => setOpen('settings')}><Gear /></button><SosButton onFire={() => setSos(true)} /></header>
           <h1>{done ? 'Glad you’re safe. Where next?' : 'Where are you going?'}</h1>

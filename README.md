@@ -9,7 +9,8 @@ It is an installable web app that runs entirely on Cloudflare: static files, API
 - **Compares routes** by a night score out of 100, weighted differently for walking, two-wheelers and cabs, and explains every point.
 - **Checks opening at the minute you'd pass**, and separates "listed open" from "usually open". Most places in India have no listed hours.
 - **Looks for livelier routes** by steering through busy areas, not only ranking the routing engine's alternatives.
-- **Shares live trips** by link. Contacts can turn on alerts for SOS, late arrival (10 minutes) and lost contact (10 minutes).
+- **Connects contacts once.** One invite links one phone. After that, trips and SOS reach them automatically, with or without a trip running.
+- **Shares live trips** by link with anyone else. Contacts can turn on alerts for SOS, late arrival (10 minutes) and lost contact (10 minutes).
 - **During a trip:** next turn, quiet stretches ahead, off-route warning, nearest open help, pretend call, press-and-hold SOS.
 - **Community reports** appear once two devices agree. Moderate them at `/moderate`.
 

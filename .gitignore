@@ -10,3 +10,4 @@ dist/
 .prod.vars
 *.log
 failure.png
+failure-*.png

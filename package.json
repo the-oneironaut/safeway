@@ -9,6 +9,7 @@
     "test": "vitest run",
     "test:api": "node tests/api.mjs",
     "test:e2e": "node tests/e2e.mjs",
+    "test:push": "node tests/push-e2e.mjs",
     "data": "node scripts/build-data.mjs",
     "db:local": "wrangler d1 migrations apply safeway --local",
     "db:remote": "wrangler d1 migrations apply safeway --remote",

@@ -97,8 +97,24 @@ app.post('/trips', async c => {
   const id = token(), secret = token(24), mode = b.mode === 'walk' || b.mode === 'two' ? b.mode : 'car'
   await c.env.DB.prepare('INSERT INTO trips (id, owner_hash, name, dest, dest_lat, dest_lon, shape, mode, started_at, eta_at, last_seen) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .bind(id, await sha(secret), name, dest, b.destAt[0], b.destAt[1], JSON.stringify(thin(shape)), mode, now, Math.round(b.etaAt), now).run()
-  return c.json({ id, secret })
+  // Connected contacts get the trip without anyone having to send a link
+  const owner = await ownerHash(c)
+  const told = await include(c.env, id, name, owner, b.links)
+  if (told.length) c.executionCtx.waitUntil(notify(c.env, { id, name, dest, eta_at: b.etaAt }, b.sos === true ? 'sos' : 'started'))
+  if (b.sos === true) await c.env.DB.prepare("UPDATE trips SET status='sos' WHERE id=?").bind(id).run()
+  return c.json({ id, secret, told })
 })
+
+const watch = (env: Env, trip: string, s: Subscription, link: string | null = null) => env.DB.prepare('INSERT INTO watchers (trip_id, endpoint, p256dh, auth, link_id) VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, link_id=COALESCE(excluded.link_id, link_id)').bind(trip, s.endpoint, s.p256dh, s.auth, link)
+
+/** Adds the traveller's connected contacts to a trip and returns which ones */
+async function include(env: Env, trip: string, name: string, owner: string | null, ids: unknown) {
+  const wanted = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string').slice(0, MAX_LINKS) : []
+  if (!wanted.length || !owner) return []
+  const { results } = await env.DB.prepare(`UPDATE links SET owner_name=? WHERE owner_hash=? AND endpoint IS NOT NULL AND id IN (${wanted.map(() => '?').join()}) RETURNING *`).bind(name, owner, ...wanted).all<LinkRow>()
+  if (results.length) await env.DB.batch(results.map(l => watch(env, trip, l as Subscription, l.id)))
+  return results.map(l => l.id)
+}
 
 async function owned(c: C) {
   const t = await find(c, c.req.param('id')!)
@@ -135,6 +151,8 @@ app.post('/trips/:id/sos', async c => {
   const b = await body(c), now = Date.now()
   if (inIndia(b.at)) await c.env.DB.prepare('UPDATE trips SET last_lat=?, last_lon=?, last_time=?, last_seen=? WHERE id=?').bind(b.at[0], b.at[1], now, now, t.id).run()
   await c.env.DB.prepare("UPDATE trips SET status='sos' WHERE id=?").bind(t.id).run()
+  // An SOS goes to every connected contact, including any left out of this trip
+  if (typeof b.key === 'string' && b.key.length >= 32) await include(c.env, t.id, t.name, await sha(b.key), b.links).catch(e => console.error((e as Error).message))
   const watchers = await c.env.DB.prepare('SELECT COUNT(*) n FROM watchers WHERE trip_id=?').bind(t.id).first<{ n: number }>()
   if (t.status !== 'sos') c.executionCtx.waitUntil(notify(c.env, t, 'sos'))
   return c.json({ watchers: watchers?.n ?? 0 })
@@ -165,10 +183,15 @@ app.get('/watch/:id', async c => {
   } satisfies TripView)
 })
 // iPhones only allow alerts from a home-screen app, which opens wherever its manifest says
-app.get('/watch/:id/manifest', c => {
-  const id = c.req.param('id')
+app.get('/watch/:id/manifest', c => manifest(c, 't'))
+function manifest(c: C, kind: 't' | 'c') {
+  const id = c.req.param('id')!
   if (!/^[\w-]{10,40}$/.test(id)) return bad(c, 'Not found.', 404)
-  return c.json({ name: 'Safeway trip', short_name: 'Safeway trip', id: `/t/${id}`, start_url: `/t/${id}`, scope: '/', display: 'standalone', background_color: '#140d1a', theme_color: '#140d1a', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] })
+  return c.json({ name: 'Safeway', short_name: 'Safeway', id: `/${kind}/${id}`, start_url: `/${kind}/${id}`, scope: '/', display: 'standalone', background_color: '#140d1a', theme_color: '#140d1a', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] })
+}
+app.post('/watch/:id/watching', async c => {
+  const row = await c.env.DB.prepare('SELECT 1 FROM watchers WHERE trip_id=? AND endpoint=?').bind(c.req.param('id'), text((await body(c)).endpoint, 1000)).first()
+  return c.json({ on: !!row })
 })
 app.post('/watch/:id/subscribe', async c => {
   const t = await find(c, c.req.param('id')), b = await body(c)
@@ -177,14 +200,78 @@ app.post('/watch/:id/subscribe', async c => {
   if (!validEndpoint(endpoint) || !p256dh || !auth) return bad(c, 'This browser could not turn on alerts.')
   const n = await c.env.DB.prepare('SELECT COUNT(*) n FROM watchers WHERE trip_id=?').bind(t.id).first<{ n: number }>()
   if ((n?.n ?? 0) >= 20) return bad(c, 'This trip already has the most watchers allowed.')
-  await c.env.DB.prepare('INSERT OR REPLACE INTO watchers VALUES (?,?,?,?)').bind(t.id, endpoint, p256dh, auth).run()
+  await watch(c.env, t.id, { endpoint, p256dh, auth }).run()
   return c.json({ ok: true })
 })
 
-type Event = 'sos' | 'overdue' | 'lost' | 'back' | 'clear' | 'extended' | 'arrived' | 'ended'
+// ---- Standing connections: one invite, one phone, until either side ends it ----
+interface LinkRow { id: string; owner_hash: string; owner_name: string; created_at: number; endpoint: string | null; p256dh: string | null; auth: string | null }
+const MAX_LINKS = 5
+const ownerHash = async (c: C) => { const k = (c.req.header('authorization') ?? '').replace('Bearer ', ''); return k.length >= 32 ? sha(k) : null }
+const vapidOf = (env: Env) => env.VAPID_PUBLIC && env.VAPID_PRIVATE ? { publicKey: env.VAPID_PUBLIC, privateKey: env.VAPID_PRIVATE, subject: env.VAPID_SUBJECT ?? 'mailto:admin@example.com' } : null
+const linkById = (c: C) => c.env.DB.prepare('SELECT * FROM links WHERE id=?').bind(c.req.param('id')).first<LinkRow>()
+const unlink = (env: Env, l: LinkRow) => env.DB.batch([env.DB.prepare('DELETE FROM watchers WHERE link_id=?').bind(l.id), env.DB.prepare('UPDATE links SET endpoint=NULL, p256dh=NULL, auth=NULL WHERE id=?').bind(l.id)])
+
+app.get('/links', async c => {
+  const owner = await ownerHash(c)
+  if (!owner) return bad(c, 'Not allowed.', 401)
+  const { results } = await c.env.DB.prepare('SELECT id, endpoint FROM links WHERE owner_hash=?').bind(owner).all<LinkRow>()
+  return c.json(results.map(l => ({ id: l.id, on: !!l.endpoint })))
+})
+app.post('/links', async c => {
+  const owner = await ownerHash(c), name = text((await body(c)).name, 40)
+  if (!owner) return bad(c, 'Not allowed.', 401)
+  if (!name) return bad(c, 'Add your name first, so they know who is inviting them.')
+  const n = await c.env.DB.prepare('SELECT COUNT(*) n FROM links WHERE owner_hash=?').bind(owner).first<{ n: number }>()
+  if ((n?.n ?? 0) >= MAX_LINKS) return bad(c, `You can connect up to ${MAX_LINKS} people.`)
+  const id = token()
+  await c.env.DB.prepare('INSERT INTO links (id, owner_hash, owner_name, created_at) VALUES (?,?,?,?)').bind(id, owner, name, Date.now()).run()
+  return c.json({ id })
+})
+app.post('/links/:id/:act{remove|test}', async c => {
+  const l = await linkById(c)
+  if (!l || l.owner_hash !== await ownerHash(c)) return c.req.param('act') === 'remove' && !l ? c.json({ ok: true }) : bad(c, 'Not found.', 404)
+  if (c.req.param('act') === 'remove') {
+    await unlink(c.env, l)
+    await c.env.DB.prepare('DELETE FROM links WHERE id=?').bind(l.id).run()
+    return c.json({ ok: true })
+  }
+  const vapid = vapidOf(c.env)
+  if (!l.endpoint || !vapid) return c.json({ sent: false })
+  const r = await send(l as Subscription, vapid, { title: `Test from ${l.owner_name}`, body: 'Alerts are working. Nothing is wrong.', url: `/c/${l.id}`, tag: l.id }).catch(() => 'failed')
+  if (r === 'gone') await unlink(c.env, l)
+  return c.json({ sent: r === 'sent' })
+})
+
+// The contact's side. A live trip is only revealed to the phone that connected, never to whoever holds the invite.
+app.post('/connect/:id', async c => {
+  const l = await linkById(c), endpoint = text((await body(c)).endpoint, 1000)
+  if (!l) return bad(c, 'This invite is no longer active.', 404)
+  const you = !!l.endpoint && l.endpoint === endpoint
+  const trip = you ? await c.env.DB.prepare('SELECT t.id FROM trips t JOIN watchers w ON w.trip_id=t.id WHERE w.link_id=? AND t.ended_at IS NULL ORDER BY t.started_at DESC').bind(l.id).first<{ id: string }>() : null
+  return c.json({ name: l.owner_name, state: you ? 'you' : l.endpoint ? 'taken' : 'open', trip: trip?.id ?? null })
+})
+app.post('/connect/:id/:act{on|off}', async c => {
+  const l = await linkById(c), b = await body(c)
+  if (!l) return bad(c, 'This invite is no longer active.', 404)
+  const endpoint = text(b.endpoint, 1000), p256dh = text(b.p256dh, 200), auth = text(b.auth, 100)
+  if (c.req.param('act') === 'off') {
+    if (l.endpoint && l.endpoint === endpoint) await unlink(c.env, l)
+    return c.json({ ok: true })
+  }
+  if (!validEndpoint(endpoint) || !p256dh || !auth) return bad(c, 'This browser could not turn on alerts.')
+  // The condition makes "first phone wins" hold even if two arrive together
+  const r = await c.env.DB.prepare('UPDATE links SET endpoint=?1, p256dh=?2, auth=?3 WHERE id=?4 AND (endpoint IS NULL OR endpoint=?1)').bind(endpoint, p256dh, auth, l.id).run()
+  if (!r.meta.changes) return bad(c, `This invite is already in use on another phone. Ask ${l.owner_name} for a new one.`, 409)
+  return c.json({ ok: true })
+})
+app.get('/connect/:id/manifest', c => manifest(c, 'c'))
+
+type Event = 'started' | 'sos' | 'overdue' | 'lost' | 'back' | 'clear' | 'extended' | 'arrived' | 'ended'
 function message(t: Pick<TripRow, 'name' | 'dest' | 'eta_at'>, e: Event) {
   const time = (ms: number) => new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(ms)
   const m: Record<Event, [string, string]> = {
+    started: [`${t.name} is on the way`, `Heading to ${t.dest}, due by ${time(t.eta_at)}. Tap to follow.`],
     sos: [`${t.name} needs help now`, 'They pressed SOS. Open for their location and call them. Call 112 if you can’t reach them.'],
     overdue: [`${t.name} hasn’t checked in`, `They were due at ${t.dest} by ${time(t.eta_at)}. Give them a call.`],
     lost: [`Lost contact with ${t.name}`, 'No location for 10 minutes. Their phone may be locked, offline or out of battery. Try calling.'],
@@ -196,13 +283,14 @@ function message(t: Pick<TripRow, 'name' | 'dest' | 'eta_at'>, e: Event) {
   }
   return { title: m[e][0], body: m[e][1], urgent: e === 'sos' || e === 'overdue' || e === 'lost' }
 }
-async function notify(env: Env, t: TripRow, e: Event) {
-  if (!env.VAPID_PUBLIC || !env.VAPID_PRIVATE) return
-  const vapid = { publicKey: env.VAPID_PUBLIC, privateKey: env.VAPID_PRIVATE, subject: env.VAPID_SUBJECT ?? 'mailto:admin@example.com' }
+async function notify(env: Env, t: Pick<TripRow, 'id' | 'name' | 'dest' | 'eta_at'>, e: Event) {
+  const vapid = vapidOf(env)
+  if (!vapid) return
   const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM watchers WHERE trip_id=?').bind(t.id).all<Subscription>()
   await Promise.all(results.map(async s => {
-    const keep = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(() => true)
-    if (!keep) await env.DB.prepare('DELETE FROM watchers WHERE trip_id=? AND endpoint=?').bind(t.id, s.endpoint).run()
+    const r = await send(s, vapid, { ...message(t, e), url: `/t/${t.id}`, tag: t.id }).catch(() => 'failed')
+    // Clearing the connection too means the traveller sees it needs setting up again
+    if (r === 'gone') await env.DB.batch([env.DB.prepare('DELETE FROM watchers WHERE endpoint=?').bind(s.endpoint), env.DB.prepare('UPDATE links SET endpoint=NULL, p256dh=NULL, auth=NULL WHERE endpoint=?').bind(s.endpoint)])
   }))
 }
 
@@ -261,6 +349,7 @@ async function sweep(env: Env, now = Date.now()) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM watchers WHERE trip_id IN (${old})`).bind(now - DAY, now - 2 * DAY),
     env.DB.prepare(`DELETE FROM trips WHERE id IN (${old})`).bind(now - DAY, now - 2 * DAY),
+    env.DB.prepare('DELETE FROM links WHERE endpoint IS NULL AND created_at < ?').bind(now - 30 * DAY),
     env.DB.prepare('DELETE FROM report_votes WHERE report_id IN (SELECT id FROM reports WHERE updated_day < ?)').bind(today() - REPORT_DAYS),
     env.DB.prepare('DELETE FROM reports WHERE updated_day < ?').bind(today() - REPORT_DAYS),
   ])

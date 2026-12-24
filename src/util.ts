@@ -30,6 +30,8 @@ export const sms = (to: Contact[], text: string) => {
 export const whatsapp = (c: Contact, text: string) => `https://wa.me/${c.phone.replace('+', '')}?text=${encodeURIComponent(text)}`
 export const mapsLink = (p: LL) => `https://maps.google.com/?q=${p[0].toFixed(5)},${p[1].toFixed(5)}`
 export const directions = (p: LL) => `https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${p[0]},${p[1]}`
+export const inviteUrl = (id: string) => `${location.origin}/c/${id}`
+export const inviteText = (id: string) => `Will you look out for me when I travel? Open this once and turn on alerts. After that you'll be told automatically when I set off, if I'm late, or if I press SOS: ${inviteUrl(id)}`
 export const shareUrl = (id: string) => `${location.origin}/t/${id}`
 
 export const CAT: Record<Category, { label: string; many: string; color: string }> = {

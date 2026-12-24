@@ -6,7 +6,8 @@ import { CATEGORIES, type Hours, type LL, type Mode, type Place, type Report, ty
 import { api } from './api.ts'
 
 export interface City { id: string; name: string; state: string; bbox: number[] }
-export const CITIES = cities as City[]
+// Cities marked "soon" have no finished data yet
+export const CITIES = (cities as (City & { soon?: boolean })[]).filter(c => !c.soon)
 export const cityAt = (p: LL) => CITIES.find(c => p[0] >= c.bbox[0] && p[0] <= c.bbox[2] && p[1] >= c.bbox[1] && p[1] <= c.bbox[3])
 export const cityById = (id: string) => CITIES.find(c => c.id === id) ?? CITIES[0]
 export const centre = (c: City): LL => c.id === 'bengaluru' ? [12.9756, 77.6068] : [(c.bbox[0] + c.bbox[2]) / 2, (c.bbox[1] + c.bbox[3]) / 2]

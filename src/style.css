@@ -73,3 +73,4 @@ table{width:100%;border-collapse:collapse;font-size:15px}th{font-weight:500;font
 .app{grid-template:minmax(0,1fr)/440px minmax(0,1fr)}.panel{order:-1;border-radius:0;margin:0}.panel-in{padding:24px;margin:0;max-width:none}
 .sheet{margin:auto;border-radius:22px;max-height:86dvh}.sheet-in{max-height:86dvh}.sheet:has(#spot-search){height:70dvh}}
 @media(prefers-reduced-motion:no-preference){.sheet[open]{animation:up .25s cubic-bezier(.2,.8,.2,1)}@keyframes up{from{translate:0 40px;opacity:0}}.btn{transition:transform .1s}}
+.contact{border-top:1px solid var(--line)}.contact .stack,.contact .note{padding-bottom:12px}small.good{color:var(--good)}.who{display:grid;gap:10px}.who h3{margin:0}.chips{flex-wrap:wrap}.chips [aria-checked=true]{background:var(--ink);color:#1f1528;font-weight:600}.steps{margin:0;padding-left:1.3em;display:grid;gap:8px}.logo{border-radius:14px}

@@ -4,7 +4,7 @@ import { dist } from '../../shared/geo.ts'
 import { openness } from '../../shared/hours.ts'
 import type { LL } from '../../shared/types.ts'
 import { api, ApiError } from '../api.ts'
-import { get, set, useStore, type ActiveTrip } from '../store.ts'
+import { chosenLinks, get, set, toldNames, useStore, type ActiveTrip } from '../store.ts'
 import { CAT, clock, directions, metres, progress, shareUrl, whatsapp } from '../util.ts'
 import { Sheet } from '../ui/bits.tsx'
 import { SosButton } from '../ui/Emergency.tsx'
@@ -51,8 +51,9 @@ export function ShareSheet({ trip, onClose }: { trip: ActiveTrip; onClose: () =>
   const s = useStore(), [copied, setCopied] = useState(false), url = shareUrl(trip.id!)
   const text = `I'm on my way to ${trip.dest.name}, expected by ${clock(trip.etaAt)}. Follow my trip and turn on alerts here: ${url}`
   return <Sheet title="Share this trip" onClose={onClose}>
+    {!!trip.told?.length && <p><b>{trip.told.join(', ')}</b> {trip.told.length === 1 ? 'has' : 'have'} this trip already. You don’t need to send it to them.</p>}
     <p>They’ll see your live location until you arrive. Ask them to tap “Turn on alerts” so they hear about an SOS or a late arrival.</p>
-    <div className="stack">{s.contacts.map(c => <a key={c.phone} className="btn light" href={whatsapp(c, text)} target="_blank" rel="noreferrer">WhatsApp {c.name}</a>)}
+    <div className="stack">{s.contacts.filter(c => !trip.told?.includes(c.name)).map(c => <a key={c.phone} className="btn light" href={whatsapp(c, text)} target="_blank" rel="noreferrer">WhatsApp {c.name}</a>)}
       {'share' in navigator && <button className="btn ghost" onClick={() => navigator.share({ text }).catch(() => {})}><Share2 />Share another way</button>}
       <button className="btn ghost" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true)).catch(() => prompt('Copy this link', url))}>{copied ? 'Link copied' : 'Copy link'}</button></div>
     <p className="dim">Anyone with this link can see where you are. It stops working a day after your trip ends.</p>
@@ -69,7 +70,7 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
 
   const connect = async () => {
     setRetrying(true); setErr('')
-    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000) }); set({ trip: { ...get().trip!, ...r } }); setShare(true) } catch (e) { setErr((e as Error).message) }
+    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000), links: chosenLinks() }, get().key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (!r.told.length) setShare(true) } catch (e) { setErr((e as Error).message) }
     setRetrying(false)
   }
   const extend = async (m: number) => {
@@ -86,14 +87,16 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
   const late = now > trip.etaAt && now > asked, here = p && p.toDest < 120
 
   return <>
-    {late && !here ? <section className="ask" role="alert"><h2>Are you okay?</h2><p>You planned to arrive by {clock(trip.etaAt)}. {trip.id && 'Contacts with alerts on are told 10 minutes after that.'}</p><div className="pair"><button className="btn light" onClick={() => extend(15)}>Add 15 min</button><button className="btn ghost" onClick={() => finish(true)}>I’ve arrived</button></div><button className="btn quiet" onClick={() => setAsked(now + 180_000)}>Remind me in 3 min</button></section>
+    {trip.emergency ? <section className="next"><h1>Your people can see where you are</h1><p className="dim">Keep Safeway open. When you’re out of danger, let them know.</p><button className="btn primary" onClick={() => finish(true)}><Check />I’m safe, stop sharing</button></section>
+      : late && !here ? <section className="ask" role="alert"><h2>Are you okay?</h2><p>You planned to arrive by {clock(trip.etaAt)}. {trip.id && 'Contacts with alerts on are told 10 minutes after that.'}</p><div className="pair"><button className="btn light" onClick={() => extend(15)}>Add 15 min</button><button className="btn ghost" onClick={() => finish(true)}>I’ve arrived</button></div><button className="btn quiet" onClick={() => setAsked(now + 180_000)}>Remind me in 3 min</button></section>
       : here ? <section className="ask good"><h2>You’re here</h2><p>Once you’re inside, let your people know.</p><button className="btn primary" onClick={() => finish(true)}><Check />I’m home safe</button></section>
       : <section className="next"><h1>{p?.next ? p.next.text : `On the way to ${trip.dest.name}`}</h1><p className="dim">{p ? `${p.nextIn > 0 ? `In ${metres(p.nextIn)}. ` : ''}${metres(p.left)} left, arriving by ${clock(trip.etaAt)}` : problem || 'Finding your location…'}</p></section>}
     {p && problem && <p className="warn"><TriangleAlert />{problem}</p>}
     {offline && <p className="warn"><TriangleAlert />No connection. Your contacts see your last location until you’re back online.</p>}
-    {lost && fix && !here && <div className="warn act"><TriangleAlert /><span>You’re off the planned route.</span><button className="btn ghost small" disabled={rerouting} onClick={() => onReroute(fix.at)}>{rerouting ? 'Finding…' : 'New route'}</button></div>}
+    {lost && fix && !here && !trip.emergency && <div className="warn act"><TriangleAlert /><span>You’re off the planned route.</span><button className="btn ghost small" disabled={rerouting} onClick={() => onReroute(fix.at)}>{rerouting ? 'Finding…' : 'New route'}</button></div>}
     {p?.quiet && !lost && <p className="warn soft">{p.quiet.from > p.along ? 'Quiet stretch coming up' : 'You’re on a quiet stretch'}, about {metres(p.quiet.to - Math.max(p.along, p.quiet.from))} long.</p>}
     {err && <p className="error" role="alert">{err}</p>}
+    {!!trip.told?.length && <p className="dim">{trip.told.join(', ')} {trip.told.length === 1 ? 'is' : 'are'} getting alerts for this trip.</p>}
     <SosButton big onFire={onSos} />
     <div className="tools">
       {trip.id ? <button onClick={() => setShare(true)}><Share2 />Share trip</button> : <button onClick={connect} disabled={retrying}><Share2 />{retrying ? 'Connecting…' : 'Retry sharing'}</button>}
@@ -101,7 +104,7 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
       <button onClick={() => setCall(true)}><PhoneIncoming />Pretend call</button>
       <button onClick={onReport}><Flag />Report</button>
     </div>
-    {!here && <button className="btn ghost" onClick={() => setEnding(true)}>End trip</button>}
+    {!here && !trip.emergency && <button className="btn ghost" onClick={() => setEnding(true)}>End trip</button>}
     <p className="fine">Keep Safeway open with your screen on. Location stops if the phone locks.</p>
 
     {share && trip.id && <ShareSheet trip={trip} onClose={() => setShare(false)} />}

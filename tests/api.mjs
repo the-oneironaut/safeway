@@ -40,5 +40,27 @@ if (process.env.ADMIN_TOKEN) {
   assert.equal((await call(`/admin/reports/${seen[0].id}`, { status: 'removed' }, process.env.ADMIN_TOKEN)).s, 200)
   assert.equal((await call('/reports', { kind: 'dark', at, device: dev('c') })).b.shown, false, 'removal stands')
 }
+// Connections: one phone per invite, trips shown only to that phone, removable by either side
+const key = 'k'.repeat(48), sub = n => ({ endpoint: `https://fcm.googleapis.com/fcm/send/test-${now}-${n}`, p256dh: 'x', auth: 'x' }), one = sub(1), two = sub(2)
+assert.equal((await call('/links', { name: 'Asha' }, 'short')).s, 401)
+assert.equal((await call('/links', { name: '' }, key)).s, 400)
+const link = (await call('/links', { name: 'Asha' }, key)).b.id
+assert.equal((await call(`/connect/${link}`, {})).b.state, 'open')
+assert.equal((await call(`/connect/${link}/on`, { ...one, endpoint: 'https://evil.example/x' })).s, 400)
+assert.equal((await call(`/connect/${link}/on`, one)).s, 200)
+assert.equal((await call(`/connect/${link}/on`, two)).s, 409, 'a second phone is refused')
+assert.equal((await call('/links', undefined, key)).b.find(l => l.id === link).on, true)
+const other = 'o'.repeat(48), body = { name: 'Asha', dest: 'Home', destAt: B, shape: [A, B], mode: 'car', etaAt: Date.now() + 6e5, links: [link] }
+assert.deepEqual((await call('/trips', body, other)).b.told, [], 'nobody can use another person’s contacts')
+sql(`UPDATE links SET endpoint='${one.endpoint}' WHERE id='${link}'`)
+const tl = (await call('/trips', { ...body, links: [] }, key)).b
+assert.equal((await call(`/watch/${tl.id}/watching`, one)).b.on, false)
+await call(`/trips/${tl.id}/sos`, { at: A, links: [link], key }, tl.secret)
+assert.equal((await call(`/links/${link}/remove`, {}, other)).s, 404)
+assert.equal((await call(`/connect/${link}`, two)).b.trip, null, 'invite holders can’t find the trip')
+assert.equal((await call(`/links/${link}/remove`, {}, key)).s, 200)
+assert.equal((await call(`/connect/${link}`, one)).s, 404)
+assert.equal((await call(`/watch/${tl.id}/watching`, one)).b.on, false, 'removal stops the current trip too')
+await call(`/trips/${tl.id}/end`, { arrived: true }, tl.secret)
 sql(`DELETE FROM trips WHERE id IN ('${late.id}','${lost.id}','${sos.id}')`)
 console.log('ALL PASSED')

@@ -2,7 +2,9 @@ import { MessageSquareWarning, Phone, PhoneOff, Volume2, VolumeX } from 'lucide-
 import { useEffect, useRef, useState } from 'react'
 import type { LL } from '../../shared/types.ts'
 import { api } from '../api.ts'
-import { set, useStore } from '../store.ts'
+import { cityAt, placesIn } from '../plan.ts'
+import { chosenLinks, get, set, toldNames, useStore } from '../store.ts'
+import { HELP } from '../../shared/score.ts'
 import { mapsLink, shareUrl, sms } from '../util.ts'
 import { ring, siren, unlock } from './sound.ts'
 import { locate } from './SpotPicker.tsx'
@@ -19,31 +21,53 @@ export function SosButton({ onFire, big }: { onFire: () => void; big?: boolean }
   </button>
 }
 
+async function helpNear(p: LL) {
+  const c = cityAt(p)
+  if (!c) return []
+  return placesIn(c, [p[0] - 0.03, p[1] - 0.03, p[0] + 0.03, p[1] + 0.03]).then(a => a.places.filter(x => HELP.has(x.cat)).slice(0, 400)).catch(() => [])
+}
+
 export function SosScreen({ at, onClose }: { at: LL | null; onClose: () => void }) {
-  const s = useStore(), [pos, setPos] = useState(at), [told, setTold] = useState<'sending' | 'failed' | number | null>(s.trip?.id ? 'sending' : null)
+  const s = useStore(), [pos, setPos] = useState(at), [told, setTold] = useState<'sending' | 'failed' | number | null>(null)
   const [loud, setLoud] = useState(false), stop = useRef<(() => void) | null>(null), box = useRef<HTMLDialogElement>(null)
   const trip = s.trip
   useEffect(() => { box.current!.showModal(); return () => stop.current?.() }, [])
   useEffect(() => { if (at) setPos(at) }, [at])
   useEffect(() => { if (!pos) locate().then(p => setPos([p.coords.latitude, p.coords.longitude])).catch(() => {}) }, [])
   useEffect(() => {
-    if (!trip) return
-    set({ trip: { ...trip, sos: true } })
-    if (!trip.id) return
     let live = true, timer = 0
+    const links = chosenLinks(true)
+    if (!trip && !links.length) return
+    if (trip) set({ trip: { ...trip, sos: true } })
+    setTold('sending')
     // Keep trying: a dead spot is exactly where this matters
-    const go = () => api.sos(trip.id!, trip.secret!, at ?? undefined).then(r => live && setTold(r.watchers)).catch(() => { if (live) { setTold('failed'); timer = window.setTimeout(go, 5000) } })
+    const go = async () => {
+      try {
+        const t = get().trip
+        if (t?.id) { const r = await api.sos(t.id, t.secret!, at ?? undefined, links, get().key); if (live) setTold(r.watchers); return }
+        // No shared trip yet: open one here and now, already marked as an SOS
+        const p: LL = at ?? await locate().then((g): LL => [g.coords.latitude, g.coords.longitude])
+        if (!live) return
+        const now = Date.now(), dest = t?.dest ?? { name: 'a safe place', at: p }, shape = t?.shape ?? [p, p], etaAt = Math.max(t?.etaAt ?? 0, now + 2 * 3600_000)
+        const r = await api.start({ name: get().name, dest: dest.name, destAt: dest.at, shape, mode: t?.mode ?? 'walk', etaAt, links, sos: true }, get().key)
+        const base = get().trip ?? { dest, mode: 'walk' as const, shape, steps: [], km: 0, seconds: 0, quiet: [], help: await helpNear(p), startedAt: now, etaAt, emergency: true }
+        if (!live) { void api.end(r.id, r.secret, false).catch(() => {}); return }
+        set({ trip: { ...base, id: r.id, secret: r.secret, sos: true, told: toldNames(r.told) } })
+        setTold(r.told.length)
+      } catch { if (live) { setTold('failed'); timer = window.setTimeout(go, 5000) } }
+    }
     void go()
     return () => { live = false; clearTimeout(timer) }
   }, [])
   const text = `I need help.${pos ? ` I'm here: ${mapsLink(pos)}` : ''}${trip?.id ? ` Live location: ${shareUrl(trip.id)}` : ''} Please call me now.${s.name ? ` - ${s.name}` : ''}`
   const safe = async () => {
-    if (trip) { set({ trip: { ...s.trip!, sos: false } }); if (trip.id) await api.clear(trip.id, trip.secret!).catch(() => {}) }
+    const t = get().trip
+    if (t) { set({ trip: { ...t, sos: false } }); if (t.id) await api.clear(t.id, t.secret!).catch(() => {}) }
     onClose()
   }
   return <dialog ref={box} className="emergency" aria-label="Emergency" onCancel={e => e.preventDefault()}>
     <h1>Get help now</h1>
-    <p role="status">{told === 'sending' ? 'Alerting the people watching your trip…' : told === 'failed' ? 'No connection. Still trying to alert your watchers. Call or text now.' : typeof told === 'number' && told > 0 ? `Alert sent to ${told} ${told === 1 ? 'person' : 'people'} watching your trip.` : typeof told === 'number' ? 'Your live link now shows SOS, but nobody has turned on alerts. Call or text now.' : 'Call for help, or text your people with your location.'}</p>
+    <p role="status">{told === 'sending' ? 'Alerting your people…' : told === 'failed' ? 'The alert hasn’t gone out. Still trying. Call or text now.' : typeof told === 'number' && told > 0 ? `Alert sent to ${told} ${told === 1 ? 'person' : 'people'}, with your live location.` : typeof told === 'number' ? 'Nobody has alerts turned on, so no one has been told. Call or text now.' : 'Call for help, or text your people with your location.'}</p>
     <a className="btn danger huge" href="tel:112"><Phone />Call 112</a>
     {s.contacts.length > 0
       ? <a className="btn light huge" href={sms(s.contacts, text)}><MessageSquareWarning />Text {s.contacts.length === 1 ? s.contacts[0].name : `all ${s.contacts.length} contacts`}</a>

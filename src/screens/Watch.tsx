@@ -3,9 +3,9 @@ import { useEffect, useMemo, useState } from 'react'
 import type { TripStatus, TripView } from '../../shared/types.ts'
 import { api, ApiError } from '../api.ts'
 import { ago, clock, isIOS, mapsLink } from '../util.ts'
+import { currentSub, pushSupported, subscribe } from '../push.ts'
 import { MapView } from '../ui/LazyMap.tsx'
 
-const key = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
 const HEAD: Record<TripStatus, (t: TripView) => [string, string]> = {
   active: t => [`${t.name} is on the way`, `Heading to ${t.dest}, expected by ${clock(t.etaAt)}.`],
   sos: t => [`${t.name} needs help now`, 'They pressed SOS. Call them. If you can’t reach them, call 112 and give this location.'],
@@ -26,19 +26,12 @@ export function Watch({ id }: { id: string }) {
     document.addEventListener('visibilitychange', load)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', load) }
   }, [id, over])
-  const supported = 'PushManager' in window && 'serviceWorker' in navigator && 'Notification' in window
-  useEffect(() => { if (supported && Notification.permission === 'granted' && localStorage.getItem('watching') === id) setAlerts('on') }, [])
+  const supported = pushSupported
+  useEffect(() => { void currentSub().then(x => x && api.watching(id, x.endpoint)).then(r => r && r.on && setAlerts('on')).catch(() => {}) }, [])
   const turnOn = async () => {
     setAlerts('busy'); setNote('')
     try {
-      if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked. Allow them for this site in your browser settings, then try again.')
-      const { push } = await api.config()
-      if (!push) throw new Error('Alerts aren’t available right now. Keep this page open instead.')
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(push) })
-      const j = sub.toJSON()
-      await api.subscribe(id, { endpoint: j.endpoint, ...j.keys })
-      localStorage.setItem('watching', id); setAlerts('on')
+      await api.subscribe(id, await subscribe()); setAlerts('on')
     } catch (e) { setNote((e as Error).message); setAlerts('off') }
   }
   const routes = useMemo(() => t ? [{ id: 'r', shape: t.shape, selected: true }] : [], [t?.startedAt])

@@ -48,13 +48,13 @@ export function validEndpoint(url: string) {
   try { const u = new URL(url); return u.protocol === 'https:' && !u.port && HOSTS.test(u.hostname) } catch { return false }
 }
 
-/** Returns false when the subscription is gone and should be deleted */
-export async function send(sub: Subscription, v: Vapid, data: object) {
+/** 'gone' means the subscription no longer exists and should be deleted */
+export async function send(sub: Subscription, v: Vapid, data: object): Promise<'sent' | 'gone' | 'failed'> {
   const r = await fetch(sub.endpoint, {
     method: 'POST',
     headers: { authorization: await vapidHeader(sub.endpoint, v), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '3600', urgency: 'high' },
     body: await encrypt(sub, JSON.stringify(data)) as BodyInit,
   })
   if (!r.ok) console.warn('push rejected', r.status)
-  return r.status !== 404 && r.status !== 410
+  return r.ok ? 'sent' : r.status === 404 || r.status === 410 ? 'gone' : 'failed'
 }

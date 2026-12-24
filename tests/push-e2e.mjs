@@ -1,0 +1,47 @@
+// Real notifications, end to end, through Google's push service. Opens two Chrome windows for about 30 seconds.
+// Usage: npm run dev   then   node tests/push-e2e.mjs [screenshot folder]
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+const BASE = process.env.BASE ?? 'http://localhost:8787', OUT = process.argv[2], dirs = []
+const profile = async geo => {
+  const d = mkdtempSync(join(tmpdir(), 'safeway-')); dirs.push(d)
+  // Incognito contexts can't receive push, so these are full temporary profiles
+  const c = await chromium.launchPersistentContext(d, { channel: 'chrome', headless: false, viewport: { width: 390, height: 844 }, ignoreDefaultArgs: ['--disable-background-networking', '--disable-component-update'], ...(geo && { geolocation: { latitude: 12.9784, longitude: 77.6408 } }) })
+  await c.grantPermissions(geo ? ['geolocation'] : ['notifications'], { origin: BASE })
+  return c
+}
+const [me, friend] = await Promise.all([profile(true), profile(false)])
+const shot = (p, n) => OUT && p.screenshot({ path: `${OUT}/${n}.png` })
+const notes = p => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title))
+const expectNote = async (p, title) => { const t = Date.now(); let got = []; while (Date.now() - t < 25000) { got = await notes(p); if (got.includes(title)) return console.log(`ok notification "${title}" (${Date.now() - t} ms)`); await p.waitForTimeout(250) } throw new Error(`no "${title}", have ${JSON.stringify(got)}`) }
+try {
+  const p = me.pages()[0], f = friend.pages()[0]
+  await p.goto(BASE); await p.getByText('Add someone you trust').click()
+  await p.getByLabel('Name', { exact: true }).fill('Priya'); await p.getByLabel('Mobile number').fill('9876543210'); await p.getByRole('button', { name: 'Add contact' }).click()
+  await p.getByRole('button', { name: 'Invite' }).click(); await p.getByText('Add your name below first').waitFor()
+  await p.getByLabel('Your name, as').fill('Asha'); await p.getByRole('button', { name: 'Invite' }).click()
+  const link = decodeURIComponent(await p.getByText('Send on WhatsApp').getAttribute('href')).match(/https?:\/\/\S+\/c\/\S+/)[0]
+  await shot(p, '20-invite')
+  await f.goto(link); await f.getByText('Asha wants you to look out').waitFor(); await shot(f, '21-accept')
+  await f.getByRole('button', { name: 'Turn on alerts' }).click(); await f.getByText('You’re looking out for Asha').waitFor({ timeout: 20000 }); await shot(f, '22-connected'); console.log('ok connected')
+  await p.getByText('Alerts on').waitFor({ timeout: 15000 }); await shot(p, '23-alerts-on')
+  await p.getByRole('button', { name: 'Test' }).click(); await expectNote(f, 'Test from Asha')
+  await p.getByRole('button', { name: 'Close' }).click()
+  // SOS with no trip running
+  await p.getByLabel('SOS, press and hold').click({ delay: 1500 }); await p.getByText('Alert sent to 1 person').waitFor({ timeout: 20000 }); await shot(p, '24-sos-no-trip'); await expectNote(f, 'Asha needs help now')
+  await p.getByText('I’m safe, cancel SOS').click(); await expectNote(f, 'Asha cancelled the SOS')
+  await p.getByText('Your people can see where you are').waitFor(); await shot(p, '25-emergency'); await p.getByText('I’m safe, stop sharing').click(); await p.getByText('Glad you’re safe').waitFor()
+  // A normal trip is delivered by itself
+  await p.getByRole('button', { name: /^From/ }).click(); await p.getByText('Use my location').click(); await p.locator('dialog').waitFor({ state: 'detached' })
+  await p.getByRole('button', { name: /^To/ }).click(); await p.getByRole('searchbox').fill('koramangala'); await p.locator('.row', { hasText: 'Koramangala' }).first().click()
+  await p.getByRole('button', { name: 'Compare routes' }).click(); await p.locator('.who').scrollIntoViewIfNeeded({ timeout: 40000 }); await p.locator('.who').getByRole('checkbox', { name: 'Priya' }).waitFor(); await p.locator('.who').scrollIntoViewIfNeeded(); await shot(p, '26-who')
+  await p.getByRole('button', { name: 'Start and tell Priya' }).click(); await p.getByText('Priya is getting alerts').waitFor(); await expectNote(f, 'Asha is on the way')
+  await f.reload(); await f.getByText('See their trip now').click(); await f.getByText('Alerts are on').waitFor(); console.log('ok contact opens trip')
+  await p.getByRole('button', { name: 'End trip' }).click(); await p.getByText('I’ve arrived safely').click(); await expectNote(f, 'Asha arrived safely')
+  await f.goto(link); await f.getByRole('button', { name: 'Stop getting alerts' }).click(); await f.getByText('Asha wants you to look out').waitFor(); console.log('ok contact can stop')
+  console.log('ALL PASSED')
+} catch (e) { console.error('FAILED', e.message.split('\n').slice(0, 6).join('\n')); process.exitCode = 1; for (const [i, c] of [me, friend].entries()) await c.pages()[0].screenshot({ path: `${OUT ?? '.'}/failure-${i}.png` }).catch(() => {}) }
+finally { await Promise.all([me.close(), friend.close()]); dirs.forEach(d => rmSync(d, { recursive: true, force: true })) }
