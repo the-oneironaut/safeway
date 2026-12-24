@@ -14,7 +14,8 @@ svg.lucide{width:20px;height:20px;flex:none}
 .on-results{--map:40%}.on-trip,.watch{--map:46%}
 .map{position:relative;background:#181020}.map>div{position:absolute;inset:0}.picking{cursor:crosshair}.map-off{padding:24px;color:var(--dim)}
 .app:has(.picking){--map:80%}
-.maplibregl-popup-content{background:var(--raise);color:var(--ink);border-radius:12px;padding:10px 14px;box-shadow:0 6px 24px #0009}.maplibregl-popup-content span{display:block;color:var(--dim);font-size:14px}.maplibregl-popup-tip{display:none}
+/* The map's stylesheet loads later than this one, so these need the extra .map to win */
+.map .maplibregl-map{font-family:inherit}.map .maplibregl-popup-content{font-size:16px;line-height:1.35;background:var(--raise);color:var(--ink);border-radius:12px;padding:10px 14px;box-shadow:0 6px 24px #0009}.map .maplibregl-popup-content span{display:block;color:var(--dim);font-size:14px}.map .maplibregl-popup-tip{display:none}
 .maplibregl-ctrl-attrib,.maplibregl-ctrl-attrib-inner{background:#140d1acc!important;color:var(--dim)!important}.maplibregl-ctrl-attrib-inner{background:none!important}.maplibregl-ctrl-attrib a{color:var(--dim)!important}.maplibregl-ctrl-attrib-button{filter:invert(1)}
 .panel{position:relative;z-index:1;background:var(--panel);border-radius:22px 22px 0 0;margin-top:-20px;overflow-y:auto;overscroll-behavior:contain}
 .panel-in{display:flex;flex-direction:column;gap:14px;padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-width:560px;margin:auto}
@@ -83,3 +84,4 @@ table{width:100%;border-collapse:collapse;font-size:15px}th{font-weight:500;font
 .grid{position:absolute;left:0;right:0;top:0;border-top:1px solid var(--line)}.mid{top:50%}.tip{position:absolute;top:-34px;translate:-50% 0;background:var(--ink);color:#1f1528;border-radius:9px;padding:4px 10px;font-size:14px;white-space:nowrap;pointer-events:none}.none-yet{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim)}
 .dates{grid-column:2;display:flex;justify-content:space-between;font-size:13px;color:var(--dim)}.days details{margin-top:12px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--dim)}.scroll{max-height:320px;overflow-y:auto}
 .numbers td button{min-height:28px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}.zero td{color:var(--dim)}
+.plain{color:inherit;text-decoration:none}.paste{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}.paste .btn{min-height:52px}

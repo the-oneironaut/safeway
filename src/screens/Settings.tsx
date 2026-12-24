@@ -1,4 +1,4 @@
-import { BellRing, Briefcase, Home, MessageCircleWarning, Plus, Share2, Trash2 } from 'lucide-react'
+import { BellRing, Briefcase, ChevronRight, Home, MessageCircleWarning, Plus, Share2, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api.ts'
 import { useLinks } from '../links.ts'
@@ -29,6 +29,22 @@ function ContactRow({ c, state }: { c: Contact; state: ReturnType<ReturnType<typ
   </li>
 }
 
+/** Accepting an invite here keeps everything in one app, which matters on iPhone where each home-screen icon is separate */
+function Watching() {
+  const { watching } = useStore(), [link, setLink] = useState(''), [err, setErr] = useState('')
+  const open = (e: React.FormEvent) => {
+    e.preventDefault()
+    const id = link.match(/\/c\/([\w-]{10,40})/)?.[1]
+    if (id) location.assign(`/c/${id}`); else setErr('Paste the whole invite message or link.')
+  }
+  return <>
+    <h3>People you look out for</h3>
+    {watching.length > 0 && <ul className="rows">{watching.map(w => <li key={w.id}><a className="row plain" href={`/c/${w.id}`}><span><b>{w.name}</b><small>You get their alerts on this phone</small></span><ChevronRight /></a></li>)}</ul>}
+    <form className="paste" onSubmit={open} noValidate><label>Got an invite? Paste it here<input id="invite-link" autoComplete="off" value={link} onChange={e => { setLink(e.target.value); setErr('') }} /></label><button className="btn ghost small">Open</button></form>
+    {err && <p className="error" role="alert">{err}</p>}
+  </>
+}
+
 export function Settings({ onClose, onFeedback }: { onClose: () => void; onFeedback: () => void }) {
   const s = useStore(), [name, setName] = useState(''), [num, setNum] = useState(''), [err, setErr] = useState(''), [pick, setPick] = useState<'home' | 'work' | null>(null)
   const state = useLinks()
@@ -52,6 +68,7 @@ export function Settings({ onClose, onFeedback }: { onClose: () => void; onFeedb
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn light"><Plus />Add contact</button>
     </form>}
+    <Watching />
     <h3>You</h3>
     <label>Your name, as contacts will see it<input id="my-name" value={s.name} maxLength={40} onChange={e => set({ name: e.target.value })} /></label>
     <label>Who the pretend call is from<input id="caller" value={s.caller} maxLength={30} onChange={e => set({ caller: e.target.value })} /></label>

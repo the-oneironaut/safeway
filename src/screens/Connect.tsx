@@ -1,13 +1,14 @@
-import { BellRing, MapPinned } from 'lucide-react'
+import { BellRing, MapPinned, Route, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api.ts'
 import { currentSub, pushSupported, subscribe } from '../push.ts'
+import { get, setWatching } from '../store.ts'
 import { isIOS } from '../util.ts'
 
 /** What a contact sees when they open an invite, and again whenever they come back to it */
 export function Connect({ id }: { id: string }) {
   const [c, setC] = useState<{ name: string; state: 'open' | 'you' | 'taken'; trip: string | null } | null>(null), [gone, setGone] = useState(false), [busy, setBusy] = useState(false), [note, setNote] = useState('')
-  const load = () => currentSub().catch(() => null).then(s => api.connection(id, s?.endpoint)).then(r => { setC(r); setNote('') }).catch(e => e instanceof ApiError && e.status === 404 ? setGone(true) : setNote((e as Error).message))
+  const load = () => currentSub().catch(() => null).then(s => api.connection(id, s?.endpoint)).then(r => { setC(r); setNote(''); const saved = get().watching.find(w => w.id === id); if (r.state === 'you' ? saved?.name !== r.name : saved) setWatching(id, r.state === 'you' ? r.name : null) }).catch(e => e instanceof ApiError && e.status === 404 ? (setWatching(id, null), setGone(true)) : setNote((e as Error).message))
   useEffect(() => {
     void load()
     const f = () => { if (document.visibilityState === 'visible') void load() }
@@ -25,7 +26,9 @@ export function Connect({ id }: { id: string }) {
       <p>You’ll be told when they share a trip, run late, lose contact or press SOS. You don’t need to keep this open.</p>
       {c.trip && <a className="btn primary" href={`/t/${c.trip}`}><MapPinned />See their trip now</a>}
       <p className="dim">Make sure this phone’s silent or focus mode lets these notifications through.</p>
-      <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const s = await currentSub(); if (s) await api.disconnect(id, s.endpoint) })}>Stop getting alerts</button>
+      <a className={`btn ${c.trip ? 'ghost' : 'primary'}`} href="/"><Route />Plan your own trip</a>
+      <a className="btn ghost" href="/?setup"><Users />Ask {c.name} to look out for you too</a>
+      <button className="btn quiet" disabled={busy} onClick={() => run(async () => { const s = await currentSub(); if (s) await api.disconnect(id, s.endpoint) })}>Stop getting alerts</button>
     </> : c.state === 'taken' ? <>
       <h1>This invite is already in use</h1>
       <p>Each invite works on one phone. If you changed phones, ask {c.name} for a new one.</p>

@@ -11,8 +11,8 @@ const BASE = process.env.BASE ?? 'http://localhost:8787', OUT = process.argv[2],
 const profile = async geo => {
   const d = mkdtempSync(join(tmpdir(), 'safeway-')); dirs.push(d)
   // Incognito contexts can't receive push, so these are full temporary profiles
-  const c = await chromium.launchPersistentContext(d, { channel: 'chrome', headless: false, viewport: { width: 390, height: 844 }, ignoreDefaultArgs: ['--disable-background-networking', '--disable-component-update'], ...(geo && { geolocation: { latitude: 12.9784, longitude: 77.6408 } }) })
-  await c.grantPermissions(geo ? ['geolocation'] : ['notifications'], { origin: BASE })
+  const c = await chromium.launchPersistentContext(d, { channel: 'chrome', headless: false, viewport: { width: 390, height: 844 }, ignoreDefaultArgs: ['--disable-background-networking', '--disable-component-update'], geolocation: { latitude: geo ? 12.9784 : 12.9352, longitude: 77.6408 } })
+  await c.grantPermissions(['geolocation', 'notifications'], { origin: BASE })
   return c
 }
 const [me, friend] = await Promise.all([profile(true), profile(false)])
@@ -31,7 +31,16 @@ try {
   await f.getByRole('button', { name: 'Turn on alerts' }).click(); await f.getByText('You’re looking out for Asha').waitFor({ timeout: 20000 }); await shot(f, '22-connected'); console.log('ok connected')
   await p.getByText('Alerts on').waitFor({ timeout: 15000 }); await shot(p, '23-alerts-on')
   await p.getByRole('button', { name: 'Test' }).click(); await expectNote(f, 'Test from Asha')
-  await p.getByRole('button', { name: 'Close' }).click()
+  // The contact invites back, so each looks out for the other from a single app
+  await f.getByText('Ask Asha to look out for you too').click(); await f.getByText('People you look out for').waitFor(); await f.getByText('You get their alerts on this phone').waitFor()
+  await f.getByLabel('Name', { exact: true }).fill('Asha'); await f.getByLabel('Mobile number').fill('9876500000'); await f.getByRole('button', { name: 'Add contact' }).click()
+  await f.getByLabel('Your name, as').fill('Priya'); await f.getByRole('button', { name: 'Invite' }).click(); const back = decodeURIComponent(await f.getByText('Send on WhatsApp').getAttribute('href')).split('text=')[1]
+  await p.getByLabel('Got an invite?').fill('hello'); await p.getByRole('button', { name: 'Open', exact: true }).click(); await p.getByText('Paste the whole invite').waitFor()
+  await p.getByLabel('Got an invite?').fill(back); await p.getByRole('button', { name: 'Open', exact: true }).click(); await p.getByRole('button', { name: 'Turn on alerts' }).click(); await p.getByText('You’re looking out for Priya').waitFor({ timeout: 20000 }); await shot(p, '27-mutual')
+  await f.getByText('Alerts on').waitFor({ timeout: 15000 }); await shot(f, '28-both'); await f.getByRole('button', { name: 'Close' }).click()
+  await f.getByLabel('SOS, press and hold').click({ delay: 1500 }); await f.getByText('Alert sent to 1 person').waitFor({ timeout: 20000 }); await expectNote(p, 'Priya needs help now')
+  await f.getByText('I’m safe, cancel SOS').click(); await f.getByText('I’m safe, stop sharing').click(); await f.getByText('Glad you’re safe').waitFor(); await expectNote(p, 'Priya arrived safely')
+  await p.goto(BASE)
   // SOS with no trip running
   await p.getByLabel('SOS, press and hold').click({ delay: 1500 }); await p.getByText('Alert sent to 1 person').waitFor({ timeout: 20000 }); await shot(p, '24-sos-no-trip'); await expectNote(f, 'Asha needs help now')
   await p.getByText('I’m safe, cancel SOS').click(); await expectNote(f, 'Asha cancelled the SOS')
@@ -41,7 +50,7 @@ try {
   await p.getByRole('button', { name: /^To/ }).click(); await p.getByRole('searchbox').fill('koramangala'); await p.locator('.row', { hasText: 'Koramangala' }).first().click()
   await p.getByRole('button', { name: 'Compare routes' }).click(); await p.locator('.who').scrollIntoViewIfNeeded({ timeout: 40000 }); await p.locator('.who').getByRole('checkbox', { name: 'Priya' }).waitFor(); await p.locator('.who').scrollIntoViewIfNeeded(); await shot(p, '26-who')
   await p.getByRole('button', { name: 'Start and tell Priya' }).click(); await p.getByText('Priya is getting alerts').waitFor(); await expectNote(f, 'Asha is on the way')
-  await f.reload(); await f.getByText('See their trip now').click(); await f.getByText('Alerts are on').waitFor(); console.log('ok contact opens trip')
+  await f.goto(link); await f.getByText('See their trip now').click(); await f.getByText('Alerts are on').waitFor(); console.log('ok contact opens trip')
   await p.getByRole('button', { name: 'End trip' }).click(); await p.getByText('I’ve arrived safely').click(); await expectNote(f, 'Asha arrived safely')
   await f.goto(link); await f.getByRole('button', { name: 'Stop getting alerts' }).click(); await f.getByText('Asha wants you to look out').waitFor(); console.log('ok contact can stop')
   if (process.env.ADMIN_TOKEN) {

@@ -27,7 +27,7 @@ export function App() {
   const s = useStore(), city = cityById(s.city), trip = s.trip
   const [from, setFrom] = useState<Spot | null>(null), [to, setTo] = useState<Spot | null>(null), [when, setWhen] = useState(''), [extra, setExtra] = useState(String(s.extra))
   const [plan, setPlan] = useState<Plan | null>(null), [picked, setPicked] = useState('0'), [busy, setBusy] = useState(false), [err, setErr] = useState('')
-  const [search, setSearch] = useState<Slot | null>(null), [onMap, setOnMap] = useState<Slot | null>(null), [open, setOpen] = useState<'settings' | 'about' | 'share' | 'feedback' | null>(null)
+  const [search, setSearch] = useState<Slot | null>(null), [onMap, setOnMap] = useState<Slot | null>(null), [open, setOpen] = useState<'settings' | 'about' | 'share' | 'feedback' | null>(location.search === '?setup' ? 'settings' : null)
   const [report, setReport] = useState<{ at: LL | null } | null>(null), [sos, setSos] = useState(!!trip?.sos), [call, setCall] = useState<number | null>(null), [done, setDone] = useState(false), [rerouting, setRerouting] = useState(false)
   const [reports, setReports] = useState<Report[]>([])
   const track = useTracking(trip)
@@ -38,6 +38,7 @@ export function App() {
     const day = istDay(Date.now()), { seen, city } = get()
     if (seen !== day) api.seen(city, !seen).then(() => set({ seen: day })).catch(() => {})
   }, [])
+  useEffect(() => { if (location.search) history.replaceState(null, '', '/') }, [])
   const choose = (slot: Slot, spot: Spot) => {
     setSearch(null); setOnMap(null); setErr('')
     if (slot === 'report') return setReport({ at: spot.at })
