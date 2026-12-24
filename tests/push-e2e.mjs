@@ -29,7 +29,7 @@ try {
   await shot(p, '20-invite')
   await f.goto(link); await f.getByText('Asha wants you to look out').waitFor(); await shot(f, '21-accept')
   await f.getByRole('button', { name: 'Turn on alerts' }).click(); await f.getByText('You’re looking out for Asha').waitFor({ timeout: 20000 }); await shot(f, '22-connected'); console.log('ok connected')
-  await p.getByText('Alerts on').waitFor({ timeout: 15000 }); await shot(p, '23-alerts-on')
+  await p.getByText('Alerts on', { exact: true }).waitFor({ timeout: 15000 }); await shot(p, '23-alerts-on')
   await p.getByRole('button', { name: 'Test' }).click(); await expectNote(f, 'Test from Asha')
   // The contact invites back, so each looks out for the other from a single app
   await f.getByText('Ask Asha to look out for you too').click(); await f.getByText('People you look out for').waitFor(); await f.getByText('You get their alerts on this phone').waitFor()
@@ -37,7 +37,7 @@ try {
   await f.getByLabel('Your name, as').fill('Priya'); await f.getByRole('button', { name: 'Invite' }).click(); const back = decodeURIComponent(await f.getByText('Send on WhatsApp').getAttribute('href')).split('text=')[1]
   await p.getByLabel('Got an invite?').fill('hello'); await p.getByRole('button', { name: 'Open', exact: true }).click(); await p.getByText('Paste the whole invite').waitFor()
   await p.getByLabel('Got an invite?').fill(back); await p.getByRole('button', { name: 'Open', exact: true }).click(); await p.getByRole('button', { name: 'Turn on alerts' }).click(); await p.getByText('You’re looking out for Priya').waitFor({ timeout: 20000 }); await shot(p, '27-mutual')
-  await f.getByText('Alerts on').waitFor({ timeout: 15000 }); await shot(f, '28-both'); await f.getByRole('button', { name: 'Close' }).click()
+  await f.getByText('Alerts on', { exact: true }).waitFor({ timeout: 15000 }); await shot(f, '28-both'); await f.getByRole('button', { name: 'Close' }).click()
   await f.getByLabel('SOS, press and hold').click({ delay: 1500 }); await f.getByText('Alert sent to 1 person').waitFor({ timeout: 20000 }); await expectNote(p, 'Priya needs help now')
   await f.getByText('I’m safe, cancel SOS').click(); await f.getByText('I’m safe, stop sharing').click(); await f.getByText('Glad you’re safe').waitFor(); await expectNote(p, 'Priya arrived safely')
   await p.goto(BASE)
