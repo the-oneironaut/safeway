@@ -8,7 +8,8 @@ const rows: Row[] = [
   ['Koramangala', 'Area', '', [12.935, 77.624]], ['Indiranagar', 'Area', '', [12.978, 77.641]], ['Whitefield', 'Area', '', [12.97, 77.75]], ['Jayanagar', 'Area', '', [12.93, 77.583]],
   ['Koramangala Police Station', 'Police or fire', 'Koramangala', [12.934, 77.626]], ['Mahatma Gandhi Road', 'Road', 'Indiranagar', [12.975, 77.607], 'M.G. Road'], ['Mahatma Gandhi Road', 'Station', '', [12.9755, 77.6068], 'MG Road'],
   ['Apollo Pharmacy', 'Pharmacy', 'Koramangala', [12.936, 77.62]], ['Apollo Pharmacy', 'Pharmacy', 'Indiranagar', [12.979, 77.64]], ['Apollo Pharmacy', 'Pharmacy', 'Whitefield', [12.971, 77.748]],
-  ['100 Feet Road', 'Road', 'Indiranagar', [12.97, 77.641]], ['Tin Factory', 'Bus stop', '', [12.997, 77.67]], ['ಮಲ್ಲೇಶ್ವರಂ', 'Area', '', [13.0, 77.57]],
+  ['100 Feet Road', 'Road', 'Indiranagar', [12.97, 77.641]], ['Bandra West', 'Area', '', [13.09, 77.45]], ['Bhandup West', 'Area', '', [12.971, 77.6]], ['Chhatrapati Shivaji Maharaj Terminus', 'Station', '', [13.09, 77.45]], ['Chhatrapati Shivaji Maharaj Talav', 'Landmark', '', [12.971, 77.6]],
+  ['Tin Factory', 'Bus stop', '', [12.997, 77.67]], ['ಮಲ್ಲೇಶ್ವರಂ', 'Area', '', [13.0, 77.57]],
 ]
 const areas = [...new Set(rows.map(r => r[2]).filter(Boolean))]
 let y = 0, x = 0
@@ -28,6 +29,7 @@ describe('search', () => {
     expect(f.search('apollo', [12.98, 77.63])[0].area).toBe('Pharmacy, Indiranagar, Bengaluru')
   })
   it('understands the kind of place and initials', () => { expect(f.search('koramangala police', MID)[0].name).toBe('Koramangala Police Station'); expect(top('apollo medical')).toBeUndefined(); expect(top('mahatma gandhi station')).toBe('Mahatma Gandhi Road') })
+  it('never puts a similar name nearby above the right one far away', () => { expect(top('bandra west')).toBe('Bandra West'); expect(top('csmt')).toBe('Chhatrapati Shivaji Maharaj Terminus') })
   it('works in other scripts and finds nothing for nonsense', () => { expect(top('ಮಲ್ಲೇ')).toBe('ಮಲ್ಲೇಶ್ವರಂ'); expect(f.search('qwrtzx', MID)).toEqual([]); expect(f.search('..', MID)).toEqual([]) })
   it('names where you are standing', () => { expect(f.areaAt([12.936, 77.625])).toBe('Koramangala'); expect(f.beside([12.93601, 77.62001])!.name).toBe('Apollo Pharmacy'); expect(f.beside([12.95, 77.6])).toBeNull() })
 })

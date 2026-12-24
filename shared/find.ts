@@ -88,7 +88,7 @@ export class Finder {
     const inArea = fits.map(fit => this.areaIds.map(ids => ids.some(i => fit[i] >= 0.76)))
     const hits: { e: Entry; score: number }[] = []
     for (const e of this.entries) {
-      let sum = 0, extra = 0, short = false
+      let sum = 0, extra = 0, short = false, guess = false
       for (let t = 0; t < typed.length; t++) {
         const fit = fits[t]
         let best = 0
@@ -101,6 +101,7 @@ export class Finder {
         // "apollo indiranagar" means the one in Indiranagar
         if (!best && e.area >= 0 && inArea[t][e.area]) { best = 0.7; extra++ }
         if (!best) { sum = -1; break }
+        if (best <= 0.68 && best > 0.6) guess = true
         sum += best
       }
       if (sum >= 0 && extra === typed.length) continue // in the right area, but nothing else fits
@@ -110,7 +111,9 @@ export class Finder {
         sum = typed.length * 0.8
       }
       const whole = short ? 1 : Math.min(1, (typed.length - extra) / Math.max(1, e.own)), first = short || fits[0][e.ids[0]] >= 0.68 ? 1 : 0
-      hits.push({ e, score: sum / typed.length * 0.5 + whole * 0.18 + first * 0.08 + SORTS[e.sort][1] * 0.2 - Math.min(0.14, dist(close, e.at) / 1000 * 0.008) })
+      // Being close matters for a pharmacy, hardly at all for an area or a station someone names
+      const weight = SORTS[e.sort][1], far = Math.min(0.14 - 0.1 * weight, dist(close, e.at) / 1000 * 0.008)
+      hits.push({ e, score: sum / typed.length * 0.5 + whole * 0.18 + first * 0.08 + weight * 0.2 - far - (guess ? 0.04 : 0) })
     }
     hits.sort((a, b) => b.score - a.score)
     const out: Entry[] = []
