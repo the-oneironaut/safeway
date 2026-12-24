@@ -15,6 +15,12 @@ for (const act of ['ping', 'sos', 'clear', 'extend', 'end']) assert.equal((await
 assert.ok(!JSON.stringify((await call(`/watch/${late.id}`)).b).includes('owner'), 'watch page must not leak the owner key')
 assert.equal((await call('/watch/nope')).s, 404)
 assert.equal((await call(`/watch/${late.id}/subscribe`, { endpoint: 'https://evil.example/x', p256dh: 'x', auth: 'x' })).s, 400)
+// iPhones take the home-screen address from the page as served
+for (const [path, start] of [[`/c/${'x'.repeat(24)}`, `/c/${'x'.repeat(24)}`], [`/t/${late.id}`, `/t/${late.id}`], ['/moderate', '/moderate'], ['/', '/']]) {
+  const r = await fetch(BASE + path), html = await r.text(), href = html.match(/<link rel="manifest" href="([^"]+)"/)[1]
+  assert.ok(r.headers.get('content-security-policy'), `${path} keeps its security headers`)
+  assert.equal((await (await fetch(BASE + href)).json()).start_url, start)
+}
 // Bad input
 assert.equal((await call('/trips', { destAt: B, shape: [A, B], etaAt: now - 1e6 })).s, 400)
 assert.equal((await call('/routes', { from: A, to: [51.5, 0], mode: 'car' })).s, 400)
@@ -62,5 +68,23 @@ assert.equal((await call(`/links/${link}/remove`, {}, key)).s, 200)
 assert.equal((await call(`/connect/${link}`, one)).s, 404)
 assert.equal((await call(`/watch/${tl.id}/watching`, one)).b.on, false, 'removal stops the current trip too')
 await call(`/trips/${tl.id}/end`, { arrived: true }, tl.secret)
+// An SOS gets through even when this address has used up every allowance
+const flood = await Promise.all(Array.from({ length: 90 }, () => call('/reports', { kind: 'nope' })))
+assert.ok(flood.some(r => r.s === 429), 'spam is limited')
+const urgent = await call('/trips?sos=1', { ...body, links: [], sos: true }, key)
+assert.equal(urgent.s, 200); assert.equal(await status(urgent.b), 'sos')
+assert.equal((await call('/trips', { ...body, links: [] }, key)).s, 200, 'trips have their own allowance')
+await new Promise(r => setTimeout(r, 61000))
+// Feedback and crashes
+assert.equal((await call('/feedback', { kind: 'message', text: ' ' })).s, 400)
+const boom = `TypeError: test ${now.toString(36)}`, crash = { kind: 'crash', text: `${boom}\nat /t/abcdefghijkl 12.97161`, version: 'v1' }
+await call('/feedback', crash); await call('/feedback', crash)
+assert.equal((await call('/admin/feedback')).s, 401); assert.equal((await call('/admin/alerts/on', one)).s, 401)
+if (process.env.ADMIN_TOKEN) {
+  const mod = process.env.ADMIN_TOKEN, f = (await call('/admin/feedback', undefined, mod)).b.find(x => x.text.startsWith(boom))
+  assert.equal(f.count, 2, 'same crash is grouped'); assert.ok(!/abcdefghijkl|97161/.test(f.text), 'private details removed')
+  await call(`/admin/feedback/${f.id}`, { done: true }, mod); assert.equal((await call('/admin/feedback', undefined, mod)).b.find(x => x.id === f.id).done, 1)
+  assert.equal((await call('/admin/alerts/on', { ...one, endpoint: 'https://evil.example' }, mod)).s, 400)
+}
 sql(`DELETE FROM trips WHERE id IN ('${late.id}','${lost.id}','${sos.id}')`)
 console.log('ALL PASSED')

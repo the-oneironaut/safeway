@@ -1,6 +1,8 @@
 // Real notifications, end to end, through Google's push service. Opens two Chrome windows for about 30 seconds.
 // Usage: npm run dev   then   node tests/push-e2e.mjs [screenshot folder]
+// Set ADMIN_TOKEN to include the team page. That part moves the local clock forward a day, so don't run it alongside e2e.mjs.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,6 +44,18 @@ try {
   await f.reload(); await f.getByText('See their trip now').click(); await f.getByText('Alerts are on').waitFor(); console.log('ok contact opens trip')
   await p.getByRole('button', { name: 'End trip' }).click(); await p.getByText('I’ve arrived safely').click(); await expectNote(f, 'Asha arrived safely')
   await f.goto(link); await f.getByRole('button', { name: 'Stop getting alerts' }).click(); await f.getByText('Asha wants you to look out').waitFor(); console.log('ok contact can stop')
+  if (process.env.ADMIN_TOKEN) {
+    const post = (path, b) => fetch(`${BASE}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+    await f.goto(`${BASE}/moderate`); await f.getByLabel('Moderator key').fill(process.env.ADMIN_TOKEN); await f.getByRole('button', { name: 'Open' }).click()
+    await f.getByRole('button', { name: 'Turn on alerts' }).click(); await expectNote(f, 'Moderator alerts are on')
+    const at = [12.85 + Math.random() / 10, 77.5 + Math.random() / 10]
+    await post('/reports', { kind: 'dark', at, device: 'a'.repeat(20) }); await post('/reports', { kind: 'dark', at, device: 'b'.repeat(20) }); await expectNote(f, 'A street report is now live')
+    // Feedback from the app, a real crash, then the morning summary (the schedule can only be fast-forwarded locally)
+    await p.getByRole('button', { name: 'Settings' }).click(); await p.getByText('Something wrong with the app?').click(); await p.getByLabel(/^What happened/).fill('The map was blank'); await shot(p, '30-feedback'); await p.getByRole('button', { name: 'Send' }).click(); await p.getByText('The team will see').waitFor(); await p.getByRole('button', { name: 'Done' }).click()
+    await p.evaluate(() => setTimeout(() => { throw new TypeError('push test crash') }))
+    if (BASE.includes('localhost')) { execFileSync('npx', ['wrangler', 'd1', 'execute', 'safeway', '--local', '--command', "DELETE FROM meta WHERE key='digest'"], { stdio: 'ignore' }); const t = new Date(); t.setUTCDate(t.getUTCDate() + 1); t.setUTCHours(4, 35, 0, 0); await fetch(`${BASE}/cdn-cgi/handler/scheduled?time=${+t}`); await expectNote(f, 'Yesterday on Safeway') }
+    await f.reload(); await f.getByText('Alerts are on').waitFor(); await shot(f, '31-team'); await f.getByRole('radio', { name: /App problems/ }).click(); await f.getByText('The map was blank').first().waitFor(); await f.getByText('push test crash').first().waitFor(); await shot(f, '32-app'); await f.getByText('Turn off').click(); await f.getByRole('button', { name: 'Turn on alerts' }).waitFor(); console.log('ok team page')
+  }
   console.log('ALL PASSED')
 } catch (e) { console.error('FAILED', e.message.split('\n').slice(0, 6).join('\n')); process.exitCode = 1; for (const [i, c] of [me, friend].entries()) await c.pages()[0].screenshot({ path: `${OUT ?? '.'}/failure-${i}.png` }).catch(() => {}) }
 finally { await Promise.all([me.close(), friend.close()]); dirs.forEach(d => rmSync(d, { recursive: true, force: true })) }

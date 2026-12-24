@@ -2,7 +2,7 @@ import { Briefcase, Clock, Home, LocateFixed, Map as MapIcon, MapPin } from 'luc
 import { useEffect, useState } from 'react'
 import type { LL } from '../../shared/types.ts'
 import { api } from '../api.ts'
-import { centre, cityById } from '../plan.ts'
+import { centre, cityById, searchCity } from '../plan.ts'
 import { useStore, type Spot } from '../store.ts'
 import { Sheet } from './bits.tsx'
 
@@ -25,7 +25,11 @@ export function SpotPicker({ title, onDone, onClose, onMap, here }: { title: str
     if (q.trim().length < 3) { setHits(null); return }
     let on = true
     const t = setTimeout(async () => {
-      try { const r = await api.search(q.trim(), centre(city), city.bbox); if (on) { setHits(r); if (!r.length) setNote(`Nothing found in ${city.name}. Try a nearby landmark or a different spelling.`) } } catch (e) { if (on) setNote((e as Error).message) }
+      try { const r = await api.search(q.trim(), centre(city), city.bbox); if (on) { setHits(r); if (!r.length) setNote(`Nothing found in ${city.name}. Try a nearby landmark or a different spelling.`) } } catch (e) {
+        const local = await searchCity(city, q.trim()).catch(() => [])
+        if (!on) return
+        setHits(local); setNote(local.length ? 'Full search isn’t responding, so these are only places we have saved.' : `${(e as Error).message} You can also choose on the map.`)
+      }
     }, 350)
     return () => { on = false; clearTimeout(t) }
   }, [q, city])

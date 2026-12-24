@@ -23,10 +23,11 @@ export function ReportSheet({ at, onClose, onMap }: { at?: LL | null; onClose: (
     <p>{state === 'shown' ? 'Others have reported this too, so it now counts in route scores.' : 'It will appear on the map once someone else confirms it.'}</p>
     {(kind === 'harassment' || kind === 'followed') && <p>If you’d like to talk to someone, the women’s helpline is free and open 24 hours. <a href="tel:181">Call 181</a>. In an emergency, <a href="tel:112">call 112</a>.</p>}
   </Sheet>
-  return <Sheet title="Report a problem" onClose={onClose} foot={<button className="btn primary" disabled={!kind || state === 'busy'} onClick={send}>{state === 'busy' ? 'Sending…' : 'Send report'}</button>}>
+  return <Sheet title="Report a street problem" onClose={onClose} foot={<button className="btn primary" disabled={!kind || state === 'busy'} onClick={send}>{state === 'busy' ? 'Sending…' : 'Send report'}</button>}>
+    <p className="warn"><span>Nobody watches these reports live, and we can’t send help. In danger? <a href="tel:112">Call 112</a></span></p>
     <div className="kinds" role="radiogroup" aria-label="What happened">{REPORT_KINDS.map(k => <button key={k} role="radio" aria-checked={k === kind} onClick={() => setKind(k)}><b>{KIND[k].label}</b><small>{KIND[k].hint}</small></button>)}</div>
     <button className="field" onClick={() => setPick(true)}><small>Where</small><b>{where?.name ?? 'Where I am now'}</b></button>
     {err && <p className="error" role="alert">{err}</p>}
-    <p className="dim">Anonymous. We save the type, a rounded location and the day. If you’re in danger now, use SOS.</p>
+    <p className="dim">Anonymous. We save the type, a rounded location and the day.</p>
   </Sheet>
 }

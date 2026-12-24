@@ -5,6 +5,7 @@ import type { LL, Mode, Report } from '../shared/types.ts'
 import { api } from './api.ts'
 import { centre, cityAt, cityById, compare, placesIn, type Option, type Plan } from './plan.ts'
 import { About } from './screens/About.tsx'
+import { FeedbackSheet } from './screens/FeedbackSheet.tsx'
 import { ReportSheet } from './screens/ReportSheet.tsx'
 import { Results } from './screens/Results.tsx'
 import { Settings } from './screens/Settings.tsx'
@@ -25,7 +26,7 @@ export function App() {
   const s = useStore(), city = cityById(s.city), trip = s.trip
   const [from, setFrom] = useState<Spot | null>(null), [to, setTo] = useState<Spot | null>(null), [when, setWhen] = useState(''), [extra, setExtra] = useState(String(s.extra))
   const [plan, setPlan] = useState<Plan | null>(null), [picked, setPicked] = useState('0'), [busy, setBusy] = useState(false), [err, setErr] = useState('')
-  const [search, setSearch] = useState<Slot | null>(null), [onMap, setOnMap] = useState<Slot | null>(null), [open, setOpen] = useState<'settings' | 'about' | 'share' | null>(null)
+  const [search, setSearch] = useState<Slot | null>(null), [onMap, setOnMap] = useState<Slot | null>(null), [open, setOpen] = useState<'settings' | 'about' | 'share' | 'feedback' | null>(null)
   const [report, setReport] = useState<{ at: LL | null } | null>(null), [sos, setSos] = useState(!!trip?.sos), [call, setCall] = useState<number | null>(null), [done, setDone] = useState(false), [rerouting, setRerouting] = useState(false)
   const [reports, setReports] = useState<Report[]>([])
   const track = useTracking(trip)
@@ -58,7 +59,7 @@ export function App() {
     const body = { dest, mode: s.mode, shape: o.route.shape, steps: o.route.steps, km: o.route.km, seconds: o.route.seconds, quiet: o.a.quiet, help, startedAt: old?.startedAt ?? now, etaAt }
     if (old) { set({ trip: { ...old, ...body, etaAt: Math.max(old.etaAt, etaAt) } }); const add = Math.ceil((etaAt - old.etaAt) / 60_000); if (add > 0 && old.id) void api.extend(old.id, old.secret!, Math.min(180, add)).catch(() => {}); return }
     set({ trip: { ...body, id: null, secret: null, sos: false } }); setPlan(null); setDone(false)
-    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt, links: chosenLinks() }, s.key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (share && !r.told.length) setOpen('share') } catch (e) { setErr((e as Error).message) }
+    try { const r = await api.start({ name: s.name, dest: dest.name, destAt: dest.at, shape: o.route.shape, mode: s.mode, etaAt, links: chosenLinks() }, s.key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (share && !r.told.length) setOpen('share') } catch { const t = get().trip; if (t) set({ trip: { ...t, failed: true } }) }
   }
   const reroute = async (at: LL) => {
     setRerouting(true)
@@ -94,12 +95,13 @@ export function App() {
           {err && <p className="error" role="alert">{err}</p>}
           <button className="btn primary" disabled={busy} onClick={run}>{busy ? 'Checking what’s open on the way…' : <>Compare routes<ArrowRight /></>}</button>
           {!s.contacts.length && <button className="link-row" onClick={() => setOpen('settings')}><Users /><span><b>Add someone you trust</b><small>So SOS and trip links reach them in one tap</small></span></button>}
-          <button className="link-row" onClick={() => setReport({ at: null })}><Flag /><span><b>Report a problem</b><small>Dark streets, harassment, blocked paths</small></span></button>
+          <button className="link-row" onClick={() => setReport({ at: null })}><Flag /><span><b>Report a street problem</b><small>Dark streets, harassment, blocked paths</small></span></button>
         </>}
       {trip && err && <p className="error" role="alert">{err}</p>}
     </div></div>
     {search && <SpotPicker title={search === 'from' ? 'Where are you starting?' : 'Where are you going?'} here={search === 'from'} onClose={() => setSearch(null)} onDone={x => choose(search, x)} onMap={() => { setOnMap(search); setSearch(null) }} />}
-    {open === 'settings' && <Settings onClose={() => setOpen(null)} />}
+    {open === 'feedback' && <FeedbackSheet onClose={() => setOpen(null)} />}
+    {open === 'settings' && <Settings onFeedback={() => setOpen('feedback')} onClose={() => setOpen(null)} />}
     {open === 'about' && <About onClose={() => setOpen(null)} />}
     {open === 'share' && trip?.id && <ShareSheet trip={trip} onClose={() => setOpen(null)} />}
     {report && <ReportSheet at={report.at ?? track.fix?.at} onClose={() => setReport(null)} onMap={() => { setReport(null); setOnMap('report') }} />}

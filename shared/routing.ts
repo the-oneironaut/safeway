@@ -1,20 +1,19 @@
-import { decode, dist, measure } from '../shared/geo.ts'
-import type { LL, Mode, Route } from '../shared/types.ts'
+import { decode, dist, measure } from './geo.ts'
+import type { LL, Mode, Route } from './types.ts'
 
 const COSTING: Record<Mode, { costing: string; options: object }> = {
   walk: { costing: 'pedestrian', options: { pedestrian: { alley_factor: 4, walkway_factor: 1.1, step_penalty: 10 } } },
   two: { costing: 'motor_scooter', options: { motor_scooter: { use_primary: 0.8, service_penalty: 60 } } },
   car: { costing: 'auto', options: { auto: { service_penalty: 60 } } },
 }
-const UA = { 'user-agent': 'safeway/0.1', 'content-type': 'application/json' }
 
 interface Leg { shape: string; summary: { length: number; time: number }; maneuvers: { instruction: string; type: number; length: number; begin_shape_index: number }[] }
 interface Trip { legs: Leg[]; summary: { length: number; time: number } }
 
-export async function findRoutes(base: string, from: LL, to: LL, mode: Mode, via?: LL): Promise<Route[]> {
+export async function findRoutes(base: string, from: LL, to: LL, mode: Mode, via?: LL, headers: Record<string, string> = {}): Promise<Route[]> {
   const { costing, options } = COSTING[mode], loc = (p: LL, type = 'break') => ({ lat: p[0], lon: p[1], type })
   const ask = () => fetch(`${base}/route`, {
-    method: 'POST', headers: UA, signal: AbortSignal.timeout(15000),
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, signal: AbortSignal.timeout(15000),
     body: JSON.stringify({
       locations: via ? [loc(from), loc(via, 'through'), loc(to)] : [loc(from), loc(to)],
       costing, costing_options: options, units: 'kilometers', ...(via ? {} : { alternates: 2 }),

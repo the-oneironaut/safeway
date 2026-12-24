@@ -4,6 +4,7 @@ import { analyse, busySpots, type Analysis, type Surroundings } from '../shared/
 import { trafficFactor } from '../shared/traffic.ts'
 import { CATEGORIES, type Hours, type LL, type Mode, type Place, type Report, type Route } from '../shared/types.ts'
 import { api } from './api.ts'
+import { CAT } from './util.ts'
 
 export interface City { id: string; name: string; state: string; bbox: number[] }
 // Cities marked "soon" have no finished data yet
@@ -35,6 +36,16 @@ export async function placesIn(city: City, [s, w, n, e]: number[]): Promise<Surr
     cameras: cells.flatMap(c => c.c.map(([la, lo]): LL => [la / 1e5, lo / 1e5])),
     roads: cells.flatMap(c => c.r.map(r => decode(r, 5))),
   }
+}
+
+/** Finds named shops, stations, hospitals and so on in the city data, with no search service involved */
+export async function searchCity(city: City, q: string): Promise<{ name: string; area: string; at: LL }[]> {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), mid = centre(city), seen = new Set<string>()
+  const { places } = await placesIn(city, city.bbox)
+  return places.filter(p => { const n = p.name.toLowerCase(); return n && words.every(w => n.includes(w)) })
+    .map(p => ({ p, rank: (p.name.toLowerCase().startsWith(words[0]) ? 0 : 1) + (p.cat === 'transit' ? -1 : 0) + dist(p.at, mid) / 100_000 }))
+    .sort((a, b) => a.rank - b.rank).filter(({ p }) => !seen.has(p.name) && seen.add(p.name)).slice(0, 7)
+    .map(({ p }) => ({ name: p.name, area: `${CAT[p.cat].label}, ${city.name}`, at: p.at }))
 }
 
 export interface Option { id: string; route: Route; a: Analysis; fastest: boolean; best: boolean; extraMin: number }

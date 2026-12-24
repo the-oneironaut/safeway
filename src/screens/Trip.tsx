@@ -68,11 +68,13 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
   const p = fix && progress(trip, fix.at)
   useEffect(() => { if (!p || !fix) return; off.current = p.off > 100 + Math.min(100, fix.accuracy) ? off.current + 1 : 0; setLost(off.current >= 3) }, [fix?.time, trip.shape])
 
-  const connect = async () => {
-    setRetrying(true); setErr('')
-    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000), links: chosenLinks() }, get().key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told) } }); if (!r.told.length) setShare(true) } catch (e) { setErr((e as Error).message) }
+  const connect = async (quietly = false) => {
+    if (!quietly) setErr('')
+    setRetrying(true)
+    try { const r = await api.start({ name: get().name, dest: trip.dest.name, destAt: trip.dest.at, shape: trip.shape, mode: trip.mode, etaAt: Math.max(trip.etaAt, Date.now() + 60_000), links: chosenLinks() }, get().key); set({ trip: { ...get().trip!, id: r.id, secret: r.secret, told: toldNames(r.told), failed: false } }); if (!r.told.length) setShare(true) } catch (e) { if (!quietly) setErr((e as Error).message) }
     setRetrying(false)
   }
+  useEffect(() => { if (!trip.failed || trip.id) return; const t = setInterval(() => void connect(true), 10_000); return () => clearInterval(t) }, [trip.failed, trip.id])
   const extend = async (m: number) => {
     setErr('')
     try { const etaAt = trip.id ? (await api.extend(trip.id, trip.secret!, m)).etaAt : Math.max(trip.etaAt, Date.now()) + m * 60_000; set({ trip: { ...get().trip!, etaAt } }) } catch (e) { setErr(`Your contacts still see the old time. ${(e as Error).message}`) }
@@ -87,6 +89,7 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
   const late = now > trip.etaAt && now > asked, here = p && p.toDest < 120
 
   return <>
+    {trip.failed && !trip.id && <div className="warn act" role="alert"><TriangleAlert /><span><b>Nobody can see this trip yet.</b> We’ll keep trying.</span><button className="btn ghost small" disabled={retrying} onClick={() => connect()}>{retrying ? 'Trying…' : 'Try now'}</button></div>}
     {trip.emergency ? <section className="next"><h1>Your people can see where you are</h1><p className="dim">Keep Safeway open. When you’re out of danger, let them know.</p><button className="btn primary" onClick={() => finish(true)}><Check />I’m safe, stop sharing</button></section>
       : late && !here ? <section className="ask" role="alert"><h2>Are you okay?</h2><p>You planned to arrive by {clock(trip.etaAt)}. {trip.id && 'Contacts with alerts on are told 10 minutes after that.'}</p><div className="pair"><button className="btn light" onClick={() => extend(15)}>Add 15 min</button><button className="btn ghost" onClick={() => finish(true)}>I’ve arrived</button></div><button className="btn quiet" onClick={() => setAsked(now + 180_000)}>Remind me in 3 min</button></section>
       : here ? <section className="ask good"><h2>You’re here</h2><p>Once you’re inside, let your people know.</p><button className="btn primary" onClick={() => finish(true)}><Check />I’m home safe</button></section>
@@ -99,7 +102,7 @@ export function Trip({ track, onSos, onCall, onReport, onReroute, rerouting, onD
     {!!trip.told?.length && <p className="dim">{trip.told.join(', ')} {trip.told.length === 1 ? 'is' : 'are'} getting alerts for this trip.</p>}
     <SosButton big onFire={onSos} />
     <div className="tools">
-      {trip.id ? <button onClick={() => setShare(true)}><Share2 />Share trip</button> : <button onClick={connect} disabled={retrying}><Share2 />{retrying ? 'Connecting…' : 'Retry sharing'}</button>}
+      {trip.id ? <button onClick={() => setShare(true)}><Share2 />Share trip</button> : <button onClick={() => connect()} disabled={retrying}><Share2 />{retrying ? 'Connecting…' : 'Retry sharing'}</button>}
       <button onClick={() => setHelp(true)}><HeartPulse />Nearest help</button>
       <button onClick={() => setCall(true)}><PhoneIncoming />Pretend call</button>
       <button onClick={onReport}><Flag />Report</button>

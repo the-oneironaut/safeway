@@ -1,4 +1,4 @@
-import { BellRing, Briefcase, Home, Plus, Share2, Trash2 } from 'lucide-react'
+import { BellRing, Briefcase, Home, MessageCircleWarning, Plus, Share2, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../api.ts'
 import { useLinks } from '../links.ts'
@@ -29,7 +29,7 @@ function ContactRow({ c, state }: { c: Contact; state: ReturnType<ReturnType<typ
   </li>
 }
 
-export function Settings({ onClose }: { onClose: () => void }) {
+export function Settings({ onClose, onFeedback }: { onClose: () => void; onFeedback: () => void }) {
   const s = useStore(), [name, setName] = useState(''), [num, setNum] = useState(''), [err, setErr] = useState(''), [pick, setPick] = useState<'home' | 'work' | null>(null)
   const state = useLinks()
   const add = (e: React.FormEvent) => {
@@ -59,6 +59,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
     <ul className="rows">{(['home', 'work'] as const).map(k => <li key={k} className="row">{k === 'home' ? <Home /> : <Briefcase />}<button className="grow" onClick={() => setPick(k)}><b>{k === 'home' ? 'Home' : 'Work'}</b><small>{s[k]?.name ?? 'Add address'}</small></button>{s[k] && <button className="icon" aria-label={`Remove ${k}`} onClick={() => set({ [k]: null })}><Trash2 /></button>}</li>)}</ul>
     <h3>City</h3>
     <label>Search and map area<select id="city" value={s.city} onChange={e => set({ city: e.target.value })}>{CITIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+    <button className="link-row" onClick={onFeedback}><MessageCircleWarning /><span><b>Something wrong with the app?</b><small>Tell the team</small></span></button>
     <p className="dim">Numbers and saved places stay on this phone.</p>
   </Sheet>
 }

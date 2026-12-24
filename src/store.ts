@@ -11,6 +11,8 @@ export interface ActiveTrip {
   startedAt: number; etaAt: number; sos: boolean
   /** Names of connected contacts told automatically */
   told?: string[]
+  /** Sharing did not start, so nobody can see this trip yet */
+  failed?: boolean
   /** Started by SOS rather than from a planned route */
   emergency?: boolean
 }

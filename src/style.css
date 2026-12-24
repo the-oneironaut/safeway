@@ -28,6 +28,8 @@ svg.lucide{width:20px;height:20px;flex:none}
 .field{display:block;width:100%;background:var(--raise);border-radius:14px;padding:9px 16px;min-height:60px}.field small,.field b{display:block}.field b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.none{color:var(--dim);font-weight:400}
 .ends{position:relative;display:grid;gap:8px}.ends .field{padding-right:64px}.swap{position:absolute;right:12px;top:50%;translate:0 -50%;background:var(--panel)}
 label{display:block;font-size:14px;color:var(--dim);position:relative}
+textarea{display:block;width:100%;margin-top:4px;padding:12px 14px;border:0;border-radius:14px;background:var(--raise);color:var(--ink);font:inherit;font-size:16px;resize:vertical}
+pre{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,monospace;color:var(--dim)}.off{opacity:.55}
 input,select{display:block;width:100%;height:52px;margin-top:4px;padding:0 14px;border:1px solid transparent;border-radius:14px;background:var(--raise);color:var(--ink);font-size:16px}input::placeholder{color:var(--dim)}select{appearance:none;padding-right:40px;background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%23bfaecb' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 12px center}
 .now{position:absolute;left:1px;right:44px;bottom:1px;height:50px;display:flex;align-items:center;padding-left:14px;background:var(--raise);border-radius:14px;color:var(--ink);font-size:16px;pointer-events:none}input:focus+.now{display:none}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stack{display:grid;gap:10px}

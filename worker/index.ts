@@ -1,11 +1,15 @@
 import { Hono, type Context } from 'hono'
 import { dist } from '../shared/geo.ts'
 import { REPORT_KINDS, type LL, type Mode, type ReportKind, type TripStatus, type TripView } from '../shared/types.ts'
+import { browserName, scrub } from '../shared/scrub.ts'
 import { b64, send, validEndpoint, type Subscription } from './push.ts'
-import { findRoutes, thin } from './routing.ts'
+import { findRoutes, thin } from '../shared/routing.ts'
+import { findPlaces, reverseUrl, searchUrl } from '../shared/search.ts'
+
+const UA = { 'user-agent': 'safeway/0.1' }
 
 interface Env {
-  DB: D1Database; ASSETS: Fetcher; LOOKUPS: RateLimit; WRITES: RateLimit
+  DB: D1Database; ASSETS: Fetcher; LOOKUPS: RateLimit; READS: RateLimit; WRITES: RateLimit
   VALHALLA_URL: string; PHOTON_URL: string
   VAPID_PUBLIC?: string; VAPID_PRIVATE?: string; VAPID_SUBJECT?: string; ADMIN_TOKEN?: string; HASH_SALT?: string
 }
@@ -36,10 +40,13 @@ const body = async (c: C): Promise<Record<string, unknown>> => {
 
 app.onError((e, c) => { console.error(e.message); return c.json({ error: 'Something went wrong. Try again.' }, 500) })
 app.use('*', async (c, next) => {
-  // Trip pings are authenticated and must never be dropped, least of all an SOS
-  const ping = /^\/api\/trips\/./.test(c.req.path)
-  if (!ping) {
-    const { success } = await (c.req.method === 'GET' || c.req.path === '/api/routes' ? c.env.LOOKUPS : c.env.WRITES).limit({ key: ip(c) })
+  // Mobile networks here put many people behind one address, so limits are per kind of request and
+  // generous. Running trips and anything that is an SOS are never limited.
+  const path = c.req.path, exempt = /^\/api\/trips\/./.test(path) || (path === '/api/trips' && c.req.query('sos') === '1')
+  if (!exempt) {
+    const reading = c.req.method === 'GET' || /^\/api\/connect\/[^/]+$|\/watching$/.test(path)
+    const limiter = path === '/api/routes' || path === '/api/search' ? c.env.LOOKUPS : path === '/api/trips' || reading ? c.env.READS : c.env.WRITES
+    const { success } = await limiter.limit({ key: `${path === '/api/trips' ? 'trip' : ''}${ip(c)}` })
     if (!success) return bad(c, 'Too many requests. Wait a minute and try again.', 429)
   }
   await next()
@@ -53,26 +60,14 @@ app.get('/search', async c => {
   const q = text(c.req.query('q'), 100), at = [Number(c.req.query('lat')), Number(c.req.query('lon'))]
   const box = (c.req.query('bbox') ?? '').split(',').map(Number)
   if (q.length < 2 || !inIndia(at)) return bad(c, 'Type at least two letters.')
-  const p = new URLSearchParams({ q, lat: String(at[0]), lon: String(at[1]), limit: '7', lang: 'en' })
-  if (box.length === 4 && box.every(Number.isFinite)) p.set('bbox', `${box[1]},${box[0]},${box[3]},${box[2]}`)
-  return places(c, `${c.env.PHOTON_URL}/api/?${p}`)
+  return places(c, searchUrl(c.env.PHOTON_URL, q, at, box))
 })
 app.get('/reverse', async c => {
   const at = [Number(c.req.query('lat')), Number(c.req.query('lon'))]
   if (!inIndia(at)) return bad(c, 'That point is outside India.')
-  return places(c, `${c.env.PHOTON_URL}/reverse?${new URLSearchParams({ lat: String(at[0]), lon: String(at[1]), lang: 'en' })}`)
+  return places(c, reverseUrl(c.env.PHOTON_URL, at))
 })
-async function places(c: C, url: string) {
-  const r = await fetch(url, { headers: { 'user-agent': 'safeway/0.1' }, signal: AbortSignal.timeout(8000) }).catch(() => null)
-  if (!r?.ok) return bad(c, 'Place search is unavailable right now.', 502)
-  const { features } = await r.json() as { features: { geometry: { coordinates: LL }; properties: Record<string, string> }[] }
-  const seen = new Set<string>()
-  return c.json(features.map(f => {
-    const p = f.properties, name = p.name ?? [p.housenumber, p.street].filter(Boolean).join(' ')
-    const area = [...new Set([p.street, p.district, p.city ?? p.county])].filter(x => x && x !== name).join(', ')
-    return { name: name || area, area, at: [f.geometry.coordinates[1], f.geometry.coordinates[0]] as LL }
-  }).filter(p => { const k = p.name + p.area; if (!p.name || seen.has(k)) return false; seen.add(k); return true }))
-}
+const places = (c: C, url: string) => findPlaces(url, 3, UA).then(r => c.json(r)).catch(e => { console.warn((e as Error).message); return bad(c, 'Place search is unavailable right now.', 502) })
 app.post('/routes', async c => {
   const { from, to, mode, via } = await body(c)
   if (!inIndia(from) || !inIndia(to) || (via != null && !inIndia(via))) return bad(c, 'Choose a start and a destination.')
@@ -80,7 +75,7 @@ app.post('/routes', async c => {
   const d = dist(from, to)
   if (d < 50) return bad(c, 'Those two places are almost the same spot.')
   if (d > (mode === 'walk' ? 15_000 : 80_000)) return bad(c, mode === 'walk' ? 'That is too far to walk. Try a cab or two-wheeler.' : 'Choose places within the same city.')
-  try { return c.json(await findRoutes(c.env.VALHALLA_URL, from, to, mode, (via as LL) ?? undefined)) } catch (e) {
+  try { return c.json(await findRoutes(c.env.VALHALLA_URL, from, to, mode, (via as LL) ?? undefined, UA)) } catch (e) {
     console.error((e as Error).message)
     return bad(c, 'Routes are unavailable right now. Try again in a minute.', 502)
   }
@@ -183,11 +178,14 @@ app.get('/watch/:id', async c => {
   } satisfies TripView)
 })
 // iPhones only allow alerts from a home-screen app, which opens wherever its manifest says
-app.get('/watch/:id/manifest', c => manifest(c, 't'))
-function manifest(c: C, kind: 't' | 'c') {
+app.get('/watch/:id/manifest', c => tripManifest(c, 't'))
+function tripManifest(c: C, kind: 't' | 'c') {
   const id = c.req.param('id')!
   if (!/^[\w-]{10,40}$/.test(id)) return bad(c, 'Not found.', 404)
-  return c.json({ name: 'Safeway', short_name: 'Safeway', id: `/${kind}/${id}`, start_url: `/${kind}/${id}`, scope: '/', display: 'standalone', background_color: '#140d1a', theme_color: '#140d1a', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] })
+  return manifest(c, `/${kind}/${id}`)
+}
+function manifest(c: C, path: string) {
+  return c.json({ name: 'Safeway', short_name: 'Safeway', id: path, start_url: path, scope: '/', display: 'standalone', background_color: '#140d1a', theme_color: '#140d1a', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] })
 }
 app.post('/watch/:id/watching', async c => {
   const row = await c.env.DB.prepare('SELECT 1 FROM watchers WHERE trip_id=? AND endpoint=?').bind(c.req.param('id'), text((await body(c)).endpoint, 1000)).first()
@@ -265,7 +263,7 @@ app.post('/connect/:id/:act{on|off}', async c => {
   if (!r.meta.changes) return bad(c, `This invite is already in use on another phone. Ask ${l.owner_name} for a new one.`, 409)
   return c.json({ ok: true })
 })
-app.get('/connect/:id/manifest', c => manifest(c, 'c'))
+app.get('/connect/:id/manifest', c => tripManifest(c, 'c'))
 
 type Event = 'started' | 'sos' | 'overdue' | 'lost' | 'back' | 'clear' | 'extended' | 'arrived' | 'ended'
 function message(t: Pick<TripRow, 'name' | 'dest' | 'eta_at'>, e: Event) {
@@ -321,7 +319,49 @@ app.post('/reports', async c => {
     c.env.DB.prepare("UPDATE reports SET status='shown' WHERE id=? AND status='pending' AND (SELECT COUNT(*) FROM report_votes WHERE report_id=?)>=2").bind(r!.id, r!.id),
   ])
   const now = await c.env.DB.prepare('SELECT status FROM reports WHERE id=?').bind(r!.id).first<{ status: string }>()
+  c.executionCtx.waitUntil(reportAlerts(c.env, r!.status === 'pending' && now?.status === 'shown' ? b.kind as ReportKind : null))
   return c.json({ shown: now?.status === 'shown' })
+})
+
+// ---- Telling the team ----
+const KIND_NAME: Record<ReportKind, string> = { dark: 'No street lights', deserted: 'Deserted stretch', harassment: 'Harassment', followed: 'Someone was followed', blocked: 'Path blocked' }
+const BURST = 5
+async function tellTeam(env: Env, title: string, body: string, tag: string) {
+  const vapid = vapidOf(env)
+  if (!vapid) return
+  const { results } = await env.DB.prepare('SELECT * FROM moderators').all<Subscription>()
+  await Promise.all(results.map(async s => {
+    if (await send(s, vapid, { title, body, url: '/moderate', tag }).catch(() => 'failed') === 'gone') await env.DB.prepare('DELETE FROM moderators WHERE endpoint=?').bind(s.endpoint).run()
+  }))
+}
+async function reportAlerts(env: Env, live: ReportKind | null) {
+  if (live) await tellTeam(env, 'A street report is now live', `${KIND_NAME[live]}. Two people confirmed it, so it’s on the map and affects scores.`, 'live')
+  const hour = Math.floor(Date.now() / 3_600_000)
+  const n = await env.DB.prepare('INSERT INTO meta VALUES (?, 1) ON CONFLICT DO UPDATE SET value=value+1 RETURNING value').bind(`reports:${hour}`).first<{ value: number }>()
+  // Exactly once an hour, when the count reaches the threshold
+  if (n?.value === BURST) await tellTeam(env, `${BURST} street reports within an hour`, 'That’s unusual. Check for a real incident or fake reports.', 'burst')
+}
+/** Once a day, from 10 am in India */
+async function digest(env: Env, now: number) {
+  const ist = now + 330 * MIN, day = Math.floor(ist / DAY)
+  if (Math.floor((ist % DAY) / 3_600_000) < 10) return
+  if (!await env.DB.prepare("INSERT INTO meta VALUES ('digest', ?) ON CONFLICT DO UPDATE SET value=excluded.value WHERE value<excluded.value RETURNING value").bind(day).first()) return
+  await env.DB.prepare("DELETE FROM meta WHERE key LIKE 'reports:%' AND key != ?").bind(`reports:${Math.floor(now / 3_600_000)}`).run()
+  const n = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM reports WHERE status='pending' AND created_day=?1) r, (SELECT COUNT(*) FROM feedback WHERE done=0 AND kind='message' AND created_at>?2) m, (SELECT COUNT(*) FROM feedback WHERE done=0 AND kind='crash' AND updated_at>?2) k")
+    .bind(Math.floor(now / DAY) - 1, now - DAY).first<{ r: number; m: number; k: number }>()
+  const count = (x: number, one: string, many: string) => x ? `${x} ${x === 1 ? one : many}` : ''
+  const parts = n ? [count(n.r, 'unconfirmed street report', 'unconfirmed street reports'), count(n.m, 'message', 'messages'), count(n.k, 'kind of crash', 'kinds of crash')].filter(Boolean) : []
+  if (parts.length) await tellTeam(env, 'Yesterday on Safeway', `${parts.join(', ')}. Tap to review.`, 'digest')
+}
+
+app.post('/feedback', async c => {
+  const b = await body(c), crash = b.kind === 'crash', now = Date.now(), version = text(b.version, 20) || 'unknown', browser = browserName(c.req.header('user-agent') ?? '')
+  const said = crash ? scrub(text(b.text, 1500)) : text(b.text, 1000)
+  if (said.length < 3) return bad(c, 'Tell us a little about what went wrong.')
+  // The same crash in the same version is one row with a count
+  await c.env.DB.prepare('INSERT INTO feedback (kind, text, version, browser, created_at, updated_at, fingerprint) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET count=count+1, updated_at=excluded.updated_at, browser=excluded.browser')
+    .bind(crash ? 'crash' : 'message', said, version, browser, now, now, crash ? await sha(`${version}:${said.split('\n').slice(0, 2).join('\n')}`) : null).run()
+  return c.json({ ok: true })
 })
 
 const admin = async (c: C) => !!c.env.ADMIN_TOKEN && await sha((c.req.header('authorization') ?? '').replace('Bearer ', '')) === await sha(c.env.ADMIN_TOKEN)
@@ -337,6 +377,27 @@ app.post('/admin/reports/:id', async c => {
   await c.env.DB.prepare('UPDATE reports SET status=? WHERE id=?').bind(status, c.req.param('id')).run()
   return c.json({ ok: true })
 })
+app.get('/admin/feedback', async c => {
+  if (!await admin(c)) return bad(c, 'Wrong moderator key.', 401)
+  return c.json((await c.env.DB.prepare('SELECT id, kind, text, version, browser, count, done, updated_at FROM feedback ORDER BY done, updated_at DESC LIMIT 200').all()).results)
+})
+app.post('/admin/feedback/:id', async c => {
+  if (!await admin(c)) return bad(c, 'Wrong moderator key.', 401)
+  await c.env.DB.prepare('UPDATE feedback SET done=? WHERE id=?').bind((await body(c)).done ? 1 : 0, c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+app.post('/admin/alerts/:act{on|off|check}', async c => {
+  if (!await admin(c)) return bad(c, 'Wrong moderator key.', 401)
+  const b = await body(c), act = c.req.param('act'), endpoint = text(b.endpoint, 1000), p256dh = text(b.p256dh, 200), auth = text(b.auth, 100)
+  if (act === 'check') return c.json({ on: !!await c.env.DB.prepare('SELECT 1 FROM moderators WHERE endpoint=?').bind(endpoint).first() })
+  if (act === 'off') { await c.env.DB.prepare('DELETE FROM moderators WHERE endpoint=?').bind(endpoint).run(); return c.json({ on: false }) }
+  if (!validEndpoint(endpoint) || !p256dh || !auth) return bad(c, 'This browser could not turn on alerts.')
+  await c.env.DB.prepare('INSERT OR REPLACE INTO moderators VALUES (?,?,?)').bind(endpoint, p256dh, auth).run()
+  const vapid = vapidOf(c.env)
+  if (vapid) c.executionCtx.waitUntil(send({ endpoint, p256dh, auth }, vapid, { title: 'Moderator alerts are on', body: 'You’ll hear when reports go live, and get a daily summary.', url: '/moderate', tag: 'on' }).catch(() => {}))
+  return c.json({ on: true })
+})
+app.get('/moderate/manifest', c => manifest(c, '/moderate'))
 app.all('*', c => bad(c, 'Not found.', 404))
 
 /** Runs every minute: warns watchers about late or silent trips, and deletes old location data */
@@ -345,17 +406,31 @@ async function sweep(env: Env, now = Date.now()) {
   const late = await env.DB.prepare("UPDATE trips SET warned_overdue=1 WHERE ended_at IS NULL AND status='active' AND warned_overdue=0 AND eta_at<? RETURNING *").bind(now - OVERDUE_GRACE).all<TripRow>()
   const lost = await env.DB.prepare('UPDATE trips SET warned_lost=1 WHERE ended_at IS NULL AND warned_lost=0 AND last_seen<? RETURNING *').bind(now - LOST_AFTER).all<TripRow>()
   await Promise.all([...late.results.map(t => notify(env, t, 'overdue')), ...lost.results.map(t => notify(env, t, 'lost'))])
+  await digest(env, now)
   const old = 'SELECT id FROM trips WHERE ended_at < ?1 OR started_at < ?2'
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM watchers WHERE trip_id IN (${old})`).bind(now - DAY, now - 2 * DAY),
     env.DB.prepare(`DELETE FROM trips WHERE id IN (${old})`).bind(now - DAY, now - 2 * DAY),
+    env.DB.prepare('DELETE FROM feedback WHERE updated_at < ?').bind(now - 90 * DAY),
     env.DB.prepare('DELETE FROM links WHERE endpoint IS NULL AND created_at < ?').bind(now - 30 * DAY),
     env.DB.prepare('DELETE FROM report_votes WHERE report_id IN (SELECT id FROM reports WHERE updated_day < ?)').bind(today() - REPORT_DAYS),
     env.DB.prepare('DELETE FROM reports WHERE updated_day < ?').bind(today() - REPORT_DAYS),
   ])
 }
 
+/** iPhones read the home-screen address from the page as delivered, so it has to be right before any script runs */
+async function page(req: Request, env: Env) {
+  const url = new URL(req.url), m = url.pathname.match(/^\/(t|c)\/([\w-]{10,40})$/)
+  const manifest = m ? `/api/${m[1] === 't' ? 'watch' : 'connect'}/${m[2]}/manifest` : url.pathname === '/moderate' ? '/api/moderate/manifest' : null
+  const res = await env.ASSETS.fetch(new URL('/', url))
+  if (!manifest) return res
+  // Pages differ only here, so the plain page's cache tag must not be reused for them
+  const headers = new Headers(res.headers)
+  headers.delete('etag'); headers.set('cache-control', 'no-cache')
+  return new HTMLRewriter().on('link[rel=manifest]', { element: e => { e.setAttribute('href', manifest) } }).transform(new Response(res.body, { status: res.status, headers }))
+}
+
 export default {
-  fetch: app.fetch,
-  scheduled: (_e, env, ctx) => ctx.waitUntil(sweep(env)),
+  fetch: (req, env, ctx) => new URL(req.url).pathname.startsWith('/api/') ? app.fetch(req, env, ctx) : page(req, env),
+  scheduled: (e, env, ctx) => ctx.waitUntil(sweep(env, e.scheduledTime)),
 } satisfies ExportedHandler<Env>
